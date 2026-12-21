@@ -1,0 +1,80 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { fixVisualHebrew, looksReversed, normalize, reverseLine, stems } from '../lib/hebrew'
+import { classify } from '../lib/classify'
+import { builtInWorks } from '../content/registry'
+import { concepts } from '../content/concepts'
+import { db } from '../db/db'
+import { addFile, deleteFile, findDuplicate } from '../lib/pipeline'
+import { accuracy, streak } from '../lib/stats'
+import { search } from '../lib/search'
+import { exportBackup, importBackup } from '../lib/backup'
+
+describe('hebrew', () => {
+  it('detects and fixes reversed lines', () => {
+    const logical = 'ראלף מוצא את הקונכייה על החוף'
+    const visual = [...logical].reverse().join('')
+    expect(looksReversed(visual)).toBe(true)
+    expect(looksReversed(logical)).toBe(false)
+    expect(reverseLine(visual)).toBe(logical)
+    expect(fixVisualHebrew(visual + '\n' + logical)).toBe(logical + '\n' + logical)
+  })
+  it('normalizes finals and niqqud', () => {
+    expect(normalize('שָׁלוֹם!')).toBe('שלומ')
+    expect(stems('בקונכייה')).toContain('קונכייה')
+  })
+})
+
+describe('classify', () => {
+  it('links Lord of the Flies material', () => {
+    const c = classify('סיכום בעל זבוב.pdf', 'ראלף, ג׳ק ופיגי על האי. הקונכייה מסמלת דמוקרטיה.', builtInWorks, concepts, 'pdf')
+    expect(c.works[0]?.id).toBe('lord-of-the-flies')
+    expect(c.kindGuess).toBe('summary')
+  })
+  it('flags unknown material for review', () => {
+    const c = classify('scan.jpg', '', builtInWorks, concepts, 'jpg')
+    expect(c.works.length).toBe(0)
+    expect(c.reviewReasons.length).toBeGreaterThan(0)
+  })
+})
+
+describe('stats', () => {
+  it('computes accuracy and streak', () => {
+    const now = Date.now()
+    const a = [{ id: '1', questionId: 'q', workId: 'w', correct: true, at: now }, { id: '2', questionId: 'q2', workId: 'w', correct: false, at: now - 864e5 }] as never[]
+    expect(accuracy(a)).toBe(50)
+    expect(streak(a, [], now)).toBe(2)
+  })
+})
+
+describe('materials pipeline', () => {
+  beforeEach(async () => { await Promise.all(db.tables.map((t) => t.clear())) })
+  it('stores, versions and safely deletes files', async () => {
+    const f = new File(['שלום'], 'a.txt', { type: 'text/plain' })
+    const id1 = await addFile(f)
+    expect(await db.blobs.get(id1)).toBeTruthy()
+    expect((await findDuplicate(new File(['שלום'], 'b.txt')))?.id).toBe(id1)
+    const id2 = await addFile(new File(['שלום 2'], 'a.txt'), { replaces: id1 })
+    const v2 = await db.files.get(id2)
+    expect(v2?.version).toBe(2)
+    expect((await db.files.get(id1))?.latest).toBe(false)
+    await deleteFile(id2)
+    expect((await db.files.get(id1))?.latest).toBe(true)
+    expect(await db.files.count()).toBe(1)
+  })
+  it('searches built-in content', async () => {
+    const hits = await search('קונכייה', builtInWorks)
+    expect(hits.length).toBeGreaterThan(0)
+  })
+  it('round-trips a backup without the AI key', async () => {
+    await addFile(new File(['טקסט'], 'x.txt'))
+    await db.settings.put({ key: 'ai', value: { provider: 'anthropic', apiKey: 'secret', model: 'm', baseUrl: '' } })
+    // jsdom + fake-indexeddb cannot store real Blobs; file bytes are covered in the browser check
+    await db.blobs.clear()
+    const blob = await exportBackup()
+    expect(await blob.text()).not.toContain('secret')
+    await Promise.all(db.tables.map((t) => t.clear()))
+    const r = await importBackup(blob, 'merge')
+    expect(r.added).toBeGreaterThan(0)
+    expect(await db.files.count()).toBe(1)
+  })
+})
