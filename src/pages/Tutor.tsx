@@ -55,9 +55,10 @@ export default function Tutor() {
       <PageHeader icon={<Bot />} title="המורה האישי" subtitle={provider ? 'עונה לפי החומרים שלך, עם הפניה למקור' : 'מחפש תשובות בחומרים שלך ומראה מאיפה הן'}
         actions={<select className="input !w-auto" value={workId} onChange={(e) => setWorkId(e.target.value)}><option value="all">כל החומרים</option>{works.map((w) => <option key={w.id} value={w.id}>{w.title}</option>)}</select>} />
       {!provider && (
-        <div className="mb-4 rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
-          עכשיו המורה עובד בלי AI: הוא מוצא את הקטעים הרלוונטיים בחומרים שלך ומציג אותם עם המקור. כדי לקבל הסברים בשפה חופשית, אפשר לחבר ספק AI ב<Link to="/settings#ai" className="font-semibold underline">הגדרות</Link>. זה לא חובה.
-        </div>
+        <Link to="/settings#ai" className="shine mb-4 flex items-center gap-4 rounded-3xl bg-gradient-to-l from-orange-400 to-rose-500 p-5 text-white shadow-md">
+          <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/20"><Bot size={30} /></div>
+          <div className="flex-1"><div className="text-lg font-extrabold">חבר את Claude למורה</div><div className="text-sm text-white/90">כרגע המורה רק מחפש בחומרים שלך. עם Claude הוא יסביר, ישאל אותך שאלות ויבדוק תשובות. לוקח 3 דקות.</div></div>
+        </Link>
       )}
       <div className="card flex min-h-[55vh] flex-col p-4">
         <div className="flex-1 space-y-4 overflow-y-auto">

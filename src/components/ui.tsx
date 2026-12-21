@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { BookMarked, ChevronDown, ExternalLink, Pause, Play, Volume2 } from 'lucide-react'
 import { ORIGIN_LABEL, type Block, type Origin, type SourceDoc, type Work } from '../content/types'
 import { useSourceOrigin } from '../lib/works'
-import { reader } from '../lib/tts'
+import { motion } from 'motion/react'
+import { reader, textKey } from '../lib/tts'
 import { useReader } from './useReader'
 
 export function PageHeader({ title, subtitle, icon, actions }: { title: string; subtitle?: string; icon?: ReactNode; actions?: ReactNode }) {
@@ -89,19 +90,64 @@ export function Blocks({ work, blocks }: { work: Work; blocks: Block[] }) {
   )
 }
 
-export function ListenButton({ text, label = 'הקראה' }: { text: string | string[]; label?: string }) {
+export function ListenButton({ text, label = 'הקראה', className = '' }: { text: string | string[]; label?: string; className?: string }) {
   const st = useReader()
   if (!reader.supported) return null
-  const mine = st.speaking
+  const key = textKey(text)
+  const mine = st.speaking && st.key === key
   return (
     <button
-      className="btn-soft !px-3 !py-1.5"
-      onClick={() => (mine && !st.paused ? reader.pause() : mine && st.paused ? reader.resume() : reader.play(text))}
+      className={`btn-soft !px-3 !py-1.5 ${mine ? 'ring-2 ring-brand-300' : ''} ${className}`}
+      // must stay synchronous: iOS only allows speech that starts inside the tap
+      onClick={() => (mine && !st.paused ? reader.pause() : mine && st.paused ? reader.resume() : reader.play(text, key))}
       title="הקראה בקול"
     >
       {mine && !st.paused ? <Pause size={15} /> : mine ? <Play size={15} /> : <Volume2 size={15} />}
       {label}
+      {mine && !st.paused && <span className="flex h-3 items-end gap-[2px]">{[0, 1, 2].map((i) => <span key={i} className="eq-bar w-[3px] rounded bg-brand-500" style={{ animationDelay: `${i * 0.15}s` }} />)}</span>}
     </button>
+  )
+}
+
+/** Explains what to do when read-aloud is silent, and lets the user pick a voice. */
+export function VoiceHelp({ compact = false }: { compact?: boolean }) {
+  const st = useReader()
+  const [, force] = useState(0)
+  if (!reader.supported) return <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">הדפדפן הזה לא תומך בהקראה. באייפון, פתח את האפליקציה ב-Safari.</p>
+  const has = reader.hasHebrewVoice()
+  const voices = reader.hebrewVoices()
+  const current = reader.preferredVoice()
+  return (
+    <div className={`rounded-2xl border border-slate-200 bg-white p-4 text-sm ${compact ? '' : 'shadow-sm'}`}>
+      <div className="flex flex-wrap items-center gap-2">
+        <button className="btn-primary !py-2" onClick={() => reader.play('שלום! אם אתה שומע אותי, ההקראה עובדת.', 'voice-test')}><Volume2 size={16} /> בדיקת קול</button>
+        {voices.length > 1 && (
+          <select className="input !w-auto !py-2" value={current?.voiceURI} onChange={(e) => { reader.setVoice(e.target.value); force((n) => n + 1) }}>
+            {voices.map((v) => <option key={v.voiceURI} value={v.voiceURI}>{v.name}</option>)}
+          </select>
+        )}
+        {has === false && <span className="chip bg-amber-50 text-amber-800">לא נמצא קול עברי</span>}
+        {has && current && <span className="chip bg-emerald-50 text-emerald-700">קול: {current.name}</span>}
+      </div>
+      {st.error && <p className="mt-2 text-rose-700">{st.error}</p>}
+      <details className="mt-3" open={has === false}>
+        <summary className="cursor-pointer font-semibold text-slate-700">לא שומע כלום? 3 בדיקות</summary>
+        <ol className="mt-2 list-decimal space-y-1 pr-5 text-slate-600">
+          <li><b>מתג השקט:</b> באייפון ההקראה לא נשמעת כשהטלפון על שקט. הזז את המתג בצד (או כבה מצב שקט במרכז הבקרה) והגבר את עוצמת הקול.</li>
+          <li><b>קול עברי:</b> הגדרות ← נגישות ← תוכן מוקרא ← קולות ← עברית ← הורד את "כרמית". אחר כך סגור ופתח את האפליקציה.</li>
+          <li><b>Safari:</b> אם פתחת את האפליקציה מתוך אפליקציה אחרת (וואטסאפ, אינסטגרם), פתח אותה ב-Safari או מהמסך הבית.</li>
+        </ol>
+      </details>
+    </div>
+  )
+}
+
+/** Fades and lifts children in when they scroll into view. */
+export function Reveal({ children, delay = 0, className = '' }: { children: ReactNode; delay?: number; className?: string }) {
+  return (
+    <motion.div className={className} initial={{ opacity: 0, y: 14 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true, margin: '-40px' }} transition={{ duration: 0.45, delay, ease: [0.22, 1, 0.36, 1] }}>
+      {children}
+    </motion.div>
   )
 }
 
@@ -127,17 +173,18 @@ export function Bar({ value, color = 'bg-brand-600' }: { value: number; color?: 
   )
 }
 
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { id: T; label: string }[]; value: T; onChange: (t: T) => void }) {
+export function Tabs<T extends string>({ tabs, value, onChange, sticky = false }: { tabs: { id: T; label: string; icon?: ReactNode }[]; value: T; onChange: (t: T) => void; sticky?: boolean }) {
   return (
-    <div className="-mx-4 mb-5 overflow-x-auto px-4 md:mx-0 md:px-0">
+    <div className={`-mx-4 mb-5 overflow-x-auto px-4 md:mx-0 md:px-0 ${sticky ? 'sticky top-[calc(env(safe-area-inset-top)+57px)] z-10 bg-canvas/90 py-2 backdrop-blur' : ''}`} style={{ scrollbarWidth: 'none' }}>
       <div className="inline-flex gap-1 rounded-2xl bg-white p-1 shadow-sm ring-1 ring-slate-200/70">
         {tabs.map((t) => (
           <button
             key={t.id}
             onClick={() => onChange(t.id)}
-            className={`whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition ${value === t.id ? 'bg-brand-600 text-white shadow' : 'text-slate-600 hover:bg-slate-100'}`}
+            className={`relative flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 py-2 text-sm font-semibold transition-colors ${value === t.id ? 'text-white' : 'text-slate-600 hover:bg-slate-100'}`}
           >
-            {t.label}
+            {value === t.id && <motion.span layoutId={`tab-pill-${tabs[0].id}`} className="absolute inset-0 rounded-xl bg-brand-600 shadow" transition={{ type: 'spring', stiffness: 420, damping: 34 }} />}
+            <span className="relative flex items-center gap-1.5">{t.icon}{t.label}</span>
           </button>
         ))}
       </div>

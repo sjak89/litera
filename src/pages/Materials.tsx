@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { AlertCircle, CheckCircle2, Clock, FileStack, FileText, FolderPlus, Folder as FolderIcon, ImageIcon, Loader2, RefreshCw, Search, Trash2, Upload, Eye } from 'lucide-react'
 import { DOC_KIND_LABEL, type DocKind } from '../content/types'
 import { db, uid, type FileStatus, type StoredFile } from '../db/db'
-import { ACCEPT } from '../lib/extract'
+import { ACCEPT, SUPPORTED } from '../lib/extract'
 import { addFile, deleteFile, findDuplicate, onProgress, retry, runQueue } from '../lib/pipeline'
 import { useWorks } from '../lib/works'
 import { Empty, OriginChip, PageHeader } from '../components/ui'
@@ -38,12 +38,40 @@ export default function Materials() {
   useEffect(() => { const off = onProgress((id, msg) => setProgress((p) => ({ ...p, [id]: msg }))); return () => { off() } }, [])
   useEffect(() => { void runQueue() }, [])
 
+  const [zipMsg, setZipMsg] = useState('')
+
+  /** A Drive folder downloads as a .zip: unpack it into a folder of its own and import every supported file. */
+  const expandZip = async (zip: File): Promise<{ files: File[]; folderId: string }> => {
+    const JSZip = (await import('jszip')).default
+    const z = await JSZip.loadAsync(zip)
+    const folderId = uid()
+    await db.folders.add({ id: folderId, name: zip.name.replace(/\.zip$/i, '').replace(/-\d{8}T\d+Z-\d+-\d+$/, ''), parentId: null, createdAt: Date.now() })
+    const out: File[] = []
+    let skipped = 0
+    for (const entry of Object.values(z.files)) {
+      if (entry.dir || entry.name.startsWith('__MACOSX') || entry.name.split('/').pop()!.startsWith('.')) continue
+      const name = entry.name.split('/').pop()!
+      const ext = name.split('.').pop()?.toLowerCase() ?? ''
+      if (!SUPPORTED.includes(ext)) { skipped++; continue }
+      out.push(new File([await entry.async('blob')], name, { lastModified: entry.date.getTime() }))
+    }
+    setZipMsg(`נפתח "${zip.name}": ${out.length} קבצים יובאו לתיקייה חדשה${skipped ? `, ${skipped} דולגו (פורמט לא נתמך)` : ''}. העיבוד והשיוך ליצירות רצים עכשיו.`)
+    return { files: out, folderId }
+  }
+
   const upload = async (list: FileList | File[]) => {
     const pending: { file: File; existing: StoredFile }[] = []
+    const jobs: { file: File; folderId: string | null }[] = []
     for (const f of Array.from(list)) {
+      if (/\.zip$/i.test(f.name)) {
+        try { const r = await expandZip(f); r.files.forEach((x) => jobs.push({ file: x, folderId: r.folderId })) }
+        catch { setZipMsg(`לא הצלחתי לפתוח את "${f.name}". ודא שזה קובץ ZIP תקין.`) }
+      } else jobs.push({ file: f, folderId: folder === 'all' ? null : folder })
+    }
+    for (const { file: f, folderId } of jobs) {
       const existing = await findDuplicate(f)
       if (existing) pending.push({ file: f, existing })
-      else await addFile(f, { folderId: folder === 'all' ? null : folder, workIds: fWork !== 'all' ? [fWork] : undefined })
+      else await addFile(f, { folderId, workIds: fWork !== 'all' ? [fWork] : undefined })
     }
     setDupes(pending)
     void runQueue()
@@ -97,9 +125,21 @@ export default function Materials() {
       >
         <Upload className="mx-auto text-brand-600" size={30} />
         <div className="mt-2 font-bold">גרור לכאן קבצים, או לחץ לבחירה</div>
-        <div className="mt-1 text-sm text-muted">אפשר כמה קבצים בבת אחת. PDF, Word, PowerPoint, Excel, טקסט ותמונות (כולל צילום מחברת)</div>
-        <input ref={input} type="file" multiple accept={ACCEPT} className="hidden" onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = '' }} />
+        <div className="mt-1 text-sm text-muted">אפשר כמה קבצים בבת אחת. PDF, Word, PowerPoint, Excel, טקסט, תמונות (כולל צילום מחברת), ותיקייה שלמה מ-Drive כקובץ ZIP</div>
+        <input ref={input} type="file" multiple accept={ACCEPT + ',.zip'} className="hidden" onChange={(e) => { if (e.target.files) void upload(e.target.files); e.target.value = '' }} />
       </div>
+
+      {zipMsg && <div className="mb-5 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">{zipMsg} <button className="mr-2 underline" onClick={() => setZipMsg('')}>סגור</button></div>}
+
+      <details className="card mb-5 p-4">
+        <summary className="cursor-pointer font-bold">איך מביאים חומר מ-Google Drive?</summary>
+        <ol className="mt-3 list-decimal space-y-2 pr-5 text-sm leading-7">
+          <li><b>קובץ בודד באייפון:</b> לחץ "העלאת קבצים", בחר "עיון" (Browse) ואז "Google Drive" ברשימת המיקומים. צריך שאפליקציית Google Drive תהיה מותקנת ומחוברת.</li>
+          <li><b>תיקייה שלמה:</b> ב-drive.google.com לחץ על התיקייה עם הלחצן הימני ← "הורדה". Drive יוריד קובץ ZIP. העלה אותו כאן והאפליקציה תפתח אותו, תיצור תיקייה, ותעבד ותשייך כל קובץ ליצירה המתאימה.</li>
+          <li><b>Google Docs ו-Slides</b> יורדים אוטומטית כ-Word ו-PowerPoint, ולכן הם נתמכים.</li>
+        </ol>
+        <p className="mt-3 text-xs text-muted">חיבור ישיר לחשבון Drive מתוך האפליקציה דורש רישום אפליקציה אצל Google (Client ID), וחשבונות בית ספר חוסמים את זה לפעמים. לכן כרגע הייבוא הוא דרך קבצים, וכל העיבוד נעשה על המכשיר שלך.</p>
+      </details>
 
       {dupes.length > 0 && (
         <div className="mb-5 rounded-2xl border border-amber-300 bg-amber-50 p-4">

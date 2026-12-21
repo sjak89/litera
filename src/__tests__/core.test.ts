@@ -78,3 +78,20 @@ describe('materials pipeline', () => {
     expect(await db.files.count()).toBe(1)
   })
 })
+
+import { gradeOnDevice } from '../lib/grade'
+describe('gradeOnDevice', () => {
+  const base = { prompt: 'מה מסמלת הקונכייה?', keyPoints: ['הקונכייה מסמלת סדר ודמוקרטיה', 'שבירת הקונכייה מסמנת קריסת הציוויליזציה'], concepts: [] }
+  it('scores a relevant answer above an empty one', () => {
+    const good = gradeOnDevice({ ...base, answer: 'ראשית, הקונכייה מסמלת סדר ודמוקרטיה: מי שמחזיק בה רשאי לדבר. בנוסף, כאשר הקונכייה נשברת ופיגי נהרג, זה מסמן את קריסת הציוויליזציה. לכן היא סמל מרכזי.' })
+    const bad = gradeOnDevice({ ...base, answer: 'לא יודע' })
+    expect(good.score).toBeGreaterThan(bad.score)
+    expect(good.score).toBeGreaterThan(40)
+    expect(bad.missing.length).toBeGreaterThan(0)
+  })
+  it('handles oral answers with fluency stats', () => {
+    const r = gradeOnDevice({ ...base, answer: 'אממ כאילו הקונכייה מסמלת סדר ודמוקרטיה', oral: { seconds: 20 } })
+    expect(r.score).toBeGreaterThanOrEqual(0)
+    expect(r.score).toBeLessThanOrEqual(100)
+  })
+})

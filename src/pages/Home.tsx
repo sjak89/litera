@@ -1,11 +1,12 @@
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
-import { ArrowLeft, Bot, CalendarDays, FileStack, Flame, Headphones, PenLine, Target, Timer, Upload } from 'lucide-react'
+import { ArrowLeft, Bot, Mic, CalendarDays, FileStack, Flame, Headphones, PenLine, Target, Timer, Upload } from 'lucide-react'
 import { db, getSetting } from '../db/db'
 import { useWorks } from '../lib/works'
 import { accuracy, SECTION_LABEL, SECTIONS, streak, studyPlan, weakQuestionIds, workProgress } from '../lib/stats'
 import { Bar } from '../components/ui'
 import { GENRE_LABEL } from '../content/types'
+import { IslandScene } from '../components/art/lotf'
 
 export default function Home() {
   const works = useWorks()
@@ -43,6 +44,7 @@ export default function Home() {
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-l from-brand-600 via-violet-600 to-fuchsia-600 p-6 text-white shadow-lg md:p-8">
         <div className="absolute -left-10 -top-10 h-48 w-48 rounded-full bg-white/10" />
         <div className="absolute -bottom-16 left-24 h-40 w-40 rounded-full bg-orange-400/30" />
+        <div className="pointer-events-none absolute inset-y-0 left-0 hidden w-[48%] md:block" style={{ WebkitMaskImage: 'linear-gradient(to left, transparent, black 45%)', maskImage: 'linear-gradient(to left, transparent, black 45%)' }}><IslandScene className="h-full w-full opacity-80" /></div>
         <div className="relative">
           <p className="text-sm font-medium text-white/80">{new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
           <h1 className="mt-1 text-3xl font-black md:text-4xl">שלום! מה לומדים היום?</h1>
@@ -55,6 +57,7 @@ export default function Home() {
               המשך ללמוד <ArrowLeft size={16} />
             </Link>
             <Link to="/practice" className="btn bg-white/15 text-white hover:bg-white/25"><PenLine size={16} /> תרגול מהיר</Link>
+            <Link to="/oral" className="btn bg-white/15 text-white hover:bg-white/25"><Mic size={16} /> תרגול בעל פה</Link>
           </div>
         </div>
       </section>

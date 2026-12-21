@@ -40,13 +40,17 @@ class AnthropicProvider implements AIProvider {
     const { default: Anthropic } = await import('@anthropic-ai/sdk')
     // The key belongs to the student and stays on their own device.
     const client = new Anthropic({ apiKey: this.c.apiKey, dangerouslyAllowBrowser: true })
-    const res = await client.messages
+    // Server-side fallback: if the model declines for a safety reason, the API
+    // retries on a suitable model instead of returning a refusal.
+    const res = await client.beta.messages
       .stream({
         model: this.c.model || DEFAULT_MODELS.anthropic,
         max_tokens: 16000,
         system,
         messages,
         output_config: { effort: 'medium' },
+        betas: ['server-side-fallback-2026-07-01'],
+        fallbacks: 'default',
       })
       .finalMessage()
     if (res.stop_reason === 'refusal') throw new Error('הספק סירב לענות על הבקשה הזו.')

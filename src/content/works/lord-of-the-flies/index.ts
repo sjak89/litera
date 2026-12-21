@@ -1,6 +1,8 @@
 import type { Work } from '../../types'
-import { sources } from './sources'
+import { examSources, sources } from './sources'
 import { questions } from './questions'
+import { questions2 } from './questions2'
+import { extras } from './extras'
 
 // Every block cites the documents it was written from (see sources.ts).
 // The wording was put together while building the app, from those
@@ -291,7 +293,7 @@ export const lordOfTheFlies: Work = {
     { text: 'הרוג את החזיר! שחט אותו! שפוך את דמו!', speaker: 'הציידים', context: 'הדקלום הפולחני שהופך לטקס של רצח.', sources: ['analysis', 'summary'] },
   ],
 
-  questions,
+  questions: [...questions, ...questions2],
 
   flashcards: [
     { front: 'מה מסמלת הקונכייה?', back: 'דמוקרטיה, חופש ביטוי וזכות דיבור שווה. התנפצותה = חיסול הדמוקרטיה.', sources: ['summary', 'pres'] },
@@ -317,5 +319,6 @@ export const lordOfTheFlies: Work = {
     { id: 'v8', title: "עימות המנהיגות – ראלף נגד ג'ק", url: sources.find((s) => s.id === 'vid-leaders')!.url!, sourceId: 'vid-leaders', topic: 'מנהיגות' },
   ],
 
-  sources,
+  sources: [...sources, ...examSources],
+  extras,
 }

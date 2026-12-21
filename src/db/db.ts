@@ -157,6 +157,8 @@ export class LiteraDB extends Dexie {
       sourceOverrides: 'key',
       customWorks: 'id',
     })
+    // v2: index attempts by type (oral answers have their own history)
+    this.version(2).stores({ attempts: '++id, questionId, workId, topic, type, at' })
   }
 }
 

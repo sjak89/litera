@@ -2,8 +2,9 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { NavLink, useLocation, useNavigate } from 'react-router-dom'
 import {
   BarChart3, BookOpen, Bot, Clapperboard, Drama, FileStack, GraduationCap, Headphones, Home, Library,
-  ListChecks, Menu, PenLine, ScrollText, Search, Settings, Sparkles, Feather, Timer, X,
+  ListChecks, Menu, Mic, PenLine, ScrollText, Search, Settings, Sparkles, Feather, Timer, X,
 } from 'lucide-react'
+import { motion } from 'motion/react'
 import { MiniPlayer } from './MiniPlayer'
 
 export const NAV: { to: string; label: string; icon: ReactNode; group?: string }[] = [
@@ -16,6 +17,7 @@ export const NAV: { to: string; label: string; icon: ReactNode; group?: string }
   { to: '/works?genre=drama', label: 'דרמה', icon: <Drama size={18} />, group: 'סוגות' },
   { to: '/concepts', label: 'מושגים ספרותיים', icon: <Sparkles size={18} />, group: 'לומדים' },
   { to: '/practice', label: 'תרגולים', icon: <PenLine size={18} />, group: 'לומדים' },
+  { to: '/oral', label: 'תרגול בעל פה', icon: <Mic size={18} />, group: 'לומדים' },
   { to: '/exam', label: 'סימולציות בגרות', icon: <Timer size={18} />, group: 'לומדים' },
   { to: '/videos', label: 'סרטוני למידה', icon: <Clapperboard size={18} />, group: 'לומדים' },
   { to: '/listen', label: 'הקראות', icon: <Headphones size={18} />, group: 'לומדים' },
@@ -29,7 +31,7 @@ const MOBILE_TABS = [
   { to: '/', label: 'בית', icon: <Home size={21} /> },
   { to: '/works', label: 'יצירות', icon: <Library size={21} /> },
   { to: '/practice', label: 'תרגול', icon: <ListChecks size={21} /> },
-  { to: '/materials', label: 'חומרים', icon: <FileStack size={21} /> },
+  { to: '/oral', label: 'בעל פה', icon: <Mic size={21} /> },
 ]
 
 function isActive(to: string, path: string, search: string) {
@@ -123,17 +125,19 @@ export function Layout({ children }: { children: ReactNode }) {
       {open && (
         <div className="fixed inset-0 z-40 lg:hidden">
           <div className="absolute inset-0 bg-slate-900/30" onClick={() => setOpen(false)} />
-          <div className="fade-in absolute inset-y-0 right-0 w-72 overflow-y-auto bg-white px-3 py-5 shadow-xl" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 1.25rem)' }}>
+          <motion.div initial={{ x: 300 }} animate={{ x: 0 }} transition={{ type: 'spring', damping: 30, stiffness: 320 }} className="absolute inset-y-0 right-0 w-72 overflow-y-auto bg-white px-3 py-5 shadow-xl" style={{ paddingTop: 'calc(env(safe-area-inset-top) + 1.25rem)' }}>
             <div className="mb-4 flex items-center justify-between">
               <Brand />
               <button className="btn-ghost !p-2" onClick={() => setOpen(false)} aria-label="סגור"><X size={20} /></button>
             </div>
             <NavItems onNavigate={() => setOpen(false)} />
-          </div>
+          </motion.div>
         </div>
       )}
 
-      <main className="mx-auto max-w-6xl px-4 pb-32 pt-6 lg:px-8 lg:pb-16">{children}</main>
+      <main className="mx-auto max-w-6xl px-4 pb-32 pt-6 lg:px-8 lg:pb-16">
+        <motion.div key={loc.pathname} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}>{children}</motion.div>
+      </main>
       </div>
 
       <MiniPlayer />
@@ -144,8 +148,9 @@ export function Layout({ children }: { children: ReactNode }) {
           {MOBILE_TABS.map((t) => {
             const active = isActive(t.to, loc.pathname, loc.search)
             return (
-              <NavLink key={t.to} to={t.to} className={`flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? 'text-brand-600' : 'text-slate-500'}`}>
-                {t.icon}
+              <NavLink key={t.to} to={t.to} className={`relative flex flex-col items-center gap-0.5 py-2 text-[11px] font-medium ${active ? 'text-brand-600' : 'text-slate-500'}`}>
+                {active && <motion.span layoutId="tabbar-dot" className="absolute top-0 h-1 w-8 rounded-b-full bg-brand-600" />}
+                <motion.span animate={active ? { y: -2, scale: 1.1 } : { y: 0, scale: 1 }}>{t.icon}</motion.span>
                 {t.label}
               </NavLink>
             )

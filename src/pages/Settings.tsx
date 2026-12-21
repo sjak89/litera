@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useLocation } from 'react-router-dom'
-import { Bot, CalendarDays, Database, Download, HardDrive, Library, Settings as SettingsIcon, ShieldCheck, Upload } from 'lucide-react'
+import { Bell, Bot, CalendarDays, Mic, Database, Download, HardDrive, Library, Settings as SettingsIcon, ShieldCheck, Upload } from 'lucide-react'
 import { db, getSetting, requestPersistentStorage, setSetting, uid } from '../db/db'
 import { DEFAULT_MODELS, getAIConfig, getProvider, saveAIConfig, type AIConfig, type ProviderId } from '../lib/ai'
 import { exportBackup, importBackup } from '../lib/backup'
+import { getSTTConfig, saveSTTConfig, type STTConfig } from '../lib/stt'
 import { GENRE_LABEL, type Genre, type Work } from '../content/types'
 import { PageHeader } from '../components/ui'
 
@@ -16,7 +17,9 @@ export default function Settings() {
       <PageHeader icon={<SettingsIcon />} title="הגדרות" />
       <PlanSettings />
       <BackupSettings />
+      <ReminderSettings />
       <AISettings />
+      <STTSettings />
       <WorksSettings />
       <StorageInfo />
     </div>
@@ -85,37 +88,128 @@ function BackupSettings() {
   )
 }
 
+const CLAUDE_MODELS = [
+  { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', note: 'הכי חכם. בערך 10 אגורות לשאלה' },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', note: 'מהיר וזול יותר. בערך 5 אגורות לשאלה' },
+  { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', note: 'הכי זול. פחות מאגורה לשאלה' },
+]
+
 function AISettings() {
   const [c, setC] = useState<AIConfig | null>(null)
   const [test, setTest] = useState('')
-  useEffect(() => { void getAIConfig().then(setC) }, [])
+  const [adv, setAdv] = useState(false)
+  useEffect(() => { void getAIConfig().then((x) => { setC(x); setAdv(x.provider === 'openai-compatible') }) }, [])
   if (!c) return null
   const set = (p: Partial<AIConfig>) => setC({ ...c, ...p })
   const save = async () => { await saveAIConfig(c); setTest('נשמר.') }
   const check = async () => {
     await saveAIConfig(c)
     const p = getProvider(c)
-    if (!p) return setTest('חסר ספק, מפתח או מודל.')
+    if (!p) return setTest('חסר מפתח.')
     setTest('בודק…')
-    try { const r = await p.chat('ענה במילה אחת.', [{ role: 'user', content: 'כתוב "עובד" בעברית.' }]); setTest('החיבור עובד: ' + r.slice(0, 40)) } catch (e) { setTest('החיבור נכשל: ' + (e instanceof Error ? e.message : e)) }
+    try { const r = await p.chat('ענה במשפט אחד קצר בעברית.', [{ role: 'user', content: 'תגיד שלום לתלמיד שמתכונן לבגרות בספרות.' }]); setTest('✓ מחובר! ' + r.slice(0, 80)) } catch (e) { setTest('החיבור נכשל: ' + (e instanceof Error ? e.message : e)) }
   }
+  const claude = c.provider === 'anthropic'
   return (
-    <Card id="ai" icon={<Bot />} title="מורה AI (לא חובה)">
-      <p className="mb-3 text-sm text-muted">כל האפליקציה עובדת בלי AI. אם תחבר ספק, המורה האישי יסביר בשפה חופשית ויוכל לבדוק תשובות פתוחות. המפתח נשמר רק במכשיר הזה, והשימוש מחויב בחשבון שלך אצל הספק.</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label><span className="mb-1 block text-sm font-semibold">ספק</span>
-          <select className="input" value={c.provider} onChange={(e) => { const p = e.target.value as ProviderId; set({ provider: p, model: c.model || DEFAULT_MODELS[p] }) }}>
-            <option value="none">ללא AI</option>
-            <option value="anthropic">Anthropic (Claude)</option>
-            <option value="openai-compatible">ספק תואם OpenAI (OpenAI, OpenRouter, Groq ועוד)</option>
-          </select>
-        </label>
-        {c.provider !== 'none' && <label><span className="mb-1 block text-sm font-semibold">מודל</span><input className="input" dir="ltr" value={c.model} onChange={(e) => set({ model: e.target.value })} placeholder={DEFAULT_MODELS[c.provider] || 'שם המודל'} /></label>}
-        {c.provider !== 'none' && <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">מפתח API</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => set({ apiKey: e.target.value })} placeholder="sk-…" autoComplete="off" /></label>}
-        {c.provider === 'openai-compatible' && <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">כתובת השרת</span><input className="input" dir="ltr" value={c.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} /></label>}
+    <Card id="ai" icon={<Bot />} title="חיבור Claude (מורה AI)">
+      <p className="mb-3 text-sm text-muted">כל האפליקציה עובדת גם בלי AI. כשמחברים את Claude, המורה האישי עונה בשפה חופשית, ובתרגולים ובבעל פה מקבלים ציון מדויק ומשוב מפורט.</p>
+      {!claude && !adv && (
+        <button className="btn-primary mb-3" onClick={() => set({ provider: 'anthropic', model: c.model && c.model.startsWith('claude') ? c.model : DEFAULT_MODELS.anthropic })}><Bot size={16} /> אני רוצה לחבר את Claude</button>
+      )}
+      {claude && (
+        <div className="space-y-3">
+          <ol className="list-decimal space-y-1 rounded-2xl bg-brand-50/60 p-4 pr-8 text-sm text-slate-700">
+            <li>היכנס ל-<a className="font-semibold text-brand-700 underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com</a> (חשבון נפרד מהמנוי ל-Claude, אפשר להתחבר עם אותו מייל).</li>
+            <li>ב-Billing הוסף אמצעי תשלום וטען סכום קטן (למשל 5 דולר). אפשר להגדיר תקרת הוצאה.</li>
+            <li>ב-API Keys לחץ Create Key, העתק את המפתח והדבק כאן.</li>
+          </ol>
+          <label className="block"><span className="mb-1 block text-sm font-semibold">מפתח API</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => set({ apiKey: e.target.value.trim() })} placeholder="sk-ant-…" autoComplete="off" /></label>
+          <div>
+            <span className="mb-1 block text-sm font-semibold">מודל</span>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {CLAUDE_MODELS.map((m) => (
+                <button key={m.id} onClick={() => set({ model: m.id })} className={`rounded-2xl border-2 p-3 text-right transition ${(c.model || DEFAULT_MODELS.anthropic) === m.id ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}>
+                  <div className="font-bold">{m.label}</div><div className="text-xs text-muted">{m.note}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+          <p className="text-xs text-muted">המפתח נשמר רק במכשיר הזה ולא נכנס לגיבוי. השאלה והקטעים הרלוונטיים מהחומרים שלך נשלחים ל-Anthropic. המחירים משוערים, לפי מחירון Anthropic.</p>
+        </div>
+      )}
+      {adv && c.provider !== 'anthropic' && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label><span className="mb-1 block text-sm font-semibold">ספק</span>
+            <select className="input" value={c.provider} onChange={(e) => set({ provider: e.target.value as ProviderId })}>
+              <option value="none">ללא AI</option>
+              <option value="openai-compatible">ספק תואם OpenAI</option>
+            </select>
+          </label>
+          {c.provider !== 'none' && <label><span className="mb-1 block text-sm font-semibold">מודל</span><input className="input" dir="ltr" value={c.model} onChange={(e) => set({ model: e.target.value })} /></label>}
+          {c.provider !== 'none' && <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">מפתח API</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => set({ apiKey: e.target.value })} autoComplete="off" /></label>}
+          {c.provider === 'openai-compatible' && <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">כתובת השרת</span><input className="input" dir="ltr" value={c.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} /></label>}
+        </div>
+      )}
+      <div className="mt-4 flex flex-wrap gap-2">
+        {(claude || adv) && <button className="btn-primary" onClick={save}>שמירה</button>}
+        {c.provider !== 'none' && <button className="btn-soft" onClick={check}>בדיקת חיבור</button>}
+        {claude && <button className="btn-ghost" onClick={() => { set({ provider: 'none' }); setTest('') }}>ניתוק</button>}
+        <button className="btn-ghost text-xs" onClick={() => { setAdv(!adv); if (!adv) set({ provider: 'openai-compatible' }); else set({ provider: 'none' }) }}>{adv ? 'חזרה ל-Claude' : 'ספק אחר (מתקדם)'}</button>
       </div>
-      <div className="mt-4 flex gap-2"><button className="btn-primary" onClick={save}>שמירה</button>{c.provider !== 'none' && <button className="btn-soft" onClick={check}>בדיקת חיבור</button>}</div>
-      {test && <p className="mt-2 text-sm">{test}</p>}
+      {test && <p className={`mt-2 text-sm ${test.startsWith('✓') ? 'font-semibold text-emerald-700' : ''}`}>{test}</p>}
+    </Card>
+  )
+}
+
+function STTSettings() {
+  const [c, setC] = useState<STTConfig | null>(null)
+  const [msg, setMsg] = useState('')
+  useEffect(() => { void getSTTConfig().then(setC) }, [])
+  if (!c) return null
+  return (
+    <Card id="stt" icon={<Mic />} title="זיהוי דיבור (לתרגול בעל פה)">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {([['device', 'זיהוי מובנה של המכשיר', 'חינם. עובד ב-Safari באייפון וב-Chrome. צריך אינטרנט.'], ['cloud', 'שירות תמלול', 'מדויק יותר בעברית. עם מפתח OpenAI שלך, כ-2 אגורות לדקה.']] as const).map(([k, t, d]) => (
+          <button key={k} onClick={() => setC({ ...c, mode: k })} className={`rounded-2xl border-2 p-3 text-right ${c.mode === k ? 'border-brand-500 bg-brand-50' : 'border-slate-200'}`}><div className="font-bold">{t}</div><div className="text-xs text-muted">{d}</div></button>
+        ))}
+      </div>
+      {c.mode === 'cloud' && (
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">מפתח API</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => setC({ ...c, apiKey: e.target.value.trim() })} autoComplete="off" /></label>
+          <label><span className="mb-1 block text-sm font-semibold">מודל</span><input className="input" dir="ltr" value={c.model} onChange={(e) => setC({ ...c, model: e.target.value })} /></label>
+          <label><span className="mb-1 block text-sm font-semibold">כתובת</span><input className="input" dir="ltr" value={c.baseUrl} onChange={(e) => setC({ ...c, baseUrl: e.target.value })} /></label>
+        </div>
+      )}
+      <button className="btn-primary mt-3" onClick={async () => { await saveSTTConfig(c); setMsg('נשמר.') }}>שמירה</button>
+      {msg && <span className="mr-2 text-sm">{msg}</span>}
+      <p className="mt-2 text-xs text-muted">Claude לא מתמלל קול, ולכן התמלול נעשה במכשיר או בשירות נפרד. את הציון והמשוב נותן Claude (אם חיברת), לפי התמלול.</p>
+    </Card>
+  )
+}
+
+function ReminderSettings() {
+  const [time, setTime] = useState('18:00')
+  useEffect(() => { void getSetting('reminderTime', '18:00').then(setTime) }, [])
+  const appUrl = location.href.split('#')[0]
+  const start = () => { const d = new Date(); const [h, m] = time.split(':').map(Number); d.setHours(h, m, 0, 0); if (d < new Date()) d.setDate(d.getDate() + 1); return d }
+  const fmt = (d: Date) => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '')
+  const ics = () => {
+    void setSetting('reminderTime', time)
+    const s = start(), e = new Date(s.getTime() + 20 * 60000)
+    const body = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//LITERA//HE', 'BEGIN:VEVENT', `UID:litera-daily-${Date.now()}@litera`, `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(s)}`, `DTEND:${fmt(e)}`, 'RRULE:FREQ=DAILY', 'SUMMARY:📚 LITERA – 20 דקות תרגול לבגרות', `DESCRIPTION:פתח את LITERA ותרגל: ${appUrl}`, `URL:${appUrl}`, 'BEGIN:VALARM', 'TRIGGER:PT0M', 'ACTION:DISPLAY', 'DESCRIPTION:הגיע הזמן לתרגל ספרות!', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n')
+    const blob = new Blob([body], { type: 'text/calendar' })
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'litera-reminder.ics'; a.click()
+  }
+  const g = () => { const s = start(), e = new Date(s.getTime() + 20 * 60000); void setSetting('reminderTime', time); return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent('📚 LITERA – 20 דקות תרגול לבגרות')}&details=${encodeURIComponent(appUrl)}&dates=${fmt(s)}/${fmt(e)}&recur=${encodeURIComponent('RRULE:FREQ=DAILY')}` }
+  return (
+    <Card id="reminder" icon={<Bell />} title="תזכורת יומית לתרגל">
+      <p className="mb-3 text-sm text-muted">התזכורת נכנסת ליומן של הטלפון ומקפיצה התראה כל יום בשעה שבחרת. היא עובדת גם כשהאפליקציה סגורה.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label><span className="mb-1 block text-sm font-semibold">שעה</span><input type="time" className="input !w-36" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+        <button className="btn-primary" onClick={ics}><Bell size={16} /> הוסף ליומן של האייפון</button>
+        <a className="btn-soft" href={g()} target="_blank" rel="noreferrer">או ליומן Google</a>
+      </div>
+      <p className="mt-2 text-xs text-muted">למה דרך היומן? התראות "אמיתיות" מאפליקציית רשת באייפון דורשות שרת ששולח אותן, ו-LITERA בנויה בלי שרת כדי שתישאר שלך ובחינם.</p>
     </Card>
   )
 }

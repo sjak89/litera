@@ -1,3 +1,4 @@
+import { IslandScene } from '../components/art/lotf'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { BookOpen, Library } from 'lucide-react'
@@ -35,11 +36,11 @@ export default function Works() {
             const p = workProgress(w, visits, attempts)
             return (
               <Link key={w.id} to={`/works/${w.id}`} className="card group overflow-hidden transition hover:-translate-y-0.5 hover:shadow-lg">
-                <div className={`relative h-32 bg-gradient-to-br ${w.coverColor} p-4 text-white`}>
-                  <div className="absolute -bottom-6 -left-6 h-24 w-24 rounded-full bg-white/10" />
-                  <div className="text-xs font-semibold text-white/80">{GENRE_LABEL[w.genre]} · {w.literature === 'world' ? 'ספרות עולם' : 'ספרות עברית'}</div>
-                  <div className="mt-2 font-serif text-3xl font-bold">{w.title}</div>
-                  <div className="text-sm text-white/85">{w.author}{w.year ? `, ${w.year}` : ''}</div>
+                <div className={`relative h-36 overflow-hidden bg-gradient-to-br ${w.coverColor} p-4 text-white`}>
+                  {w.id === 'lord-of-the-flies' ? <IslandScene className="absolute inset-0 h-full w-full opacity-70 transition duration-500 group-hover:scale-105 group-hover:opacity-90 [mask-image:linear-gradient(to_right,black_15%,transparent_70%)]" /> : <div className="absolute -bottom-6 -left-6 h-24 w-24 rounded-full bg-white/10" />}
+                  <div className="relative text-xs font-semibold text-white/80">{GENRE_LABEL[w.genre]} · {w.literature === 'world' ? 'ספרות עולם' : 'ספרות עברית'}</div>
+                  <div className="relative mt-2 font-serif text-3xl font-bold">{w.title}</div>
+                  <div className="relative text-sm text-white/85">{w.author}{w.year ? `, ${w.year}` : ''}</div>
                 </div>
                 <div className="p-4">
                   <p className="line-clamp-2 text-sm text-slate-600">{w.tagline}</p>

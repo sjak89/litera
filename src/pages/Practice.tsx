@@ -1,13 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Bot, Check, CheckCircle2, Lightbulb, PenLine, RotateCcw, XCircle } from 'lucide-react'
+import { AnimatePresence, motion } from 'motion/react'
+import confetti from 'canvas-confetti'
+import { CheckCircle2, ExternalLink, Flame, Keyboard, Mic, PenLine, RotateCcw, XCircle } from 'lucide-react'
 import type { Question, Work } from '../content/types'
-import { db } from '../db/db'
+import { db, getSetting } from '../db/db'
 import { useWorks } from '../lib/works'
 import { weakQuestionIds } from '../lib/stats'
-import { getAIConfig, getProvider, TUTOR_SYSTEM } from '../lib/ai'
+import { gradeOnDevice, type GradeInput, type GradeResult } from '../lib/grade'
+import { concepts } from '../content/concepts'
 import { Empty, ListenButton, OriginChip, PageHeader, Sources } from '../components/ui'
+import { Recorder } from '../components/Recorder'
+import { GradeReport } from '../components/GradeReport'
 
 const TYPE_LABEL = { mcq: 'אמריקאית', tf: 'נכון / לא נכון', open: 'שאלה פתוחה' }
 
@@ -18,13 +23,18 @@ export default function Practice() {
   const workId = params.get('work') ?? 'all'
   const mode = params.get('mode') ?? 'all'
   const single = params.get('q')
+  const kind = params.get('type') // closed | open | exam | task
   const [type, setType] = useState<'all' | 'mcq' | 'tf' | 'open'>('all')
+  const [streakN, setStreakN] = useState(0)
   const [topic, setTopic] = useState('all')
 
   const pool = useMemo(() => {
     let list = works.flatMap((w) => w.questions.map((q) => ({ q, w })))
     if (single) return list.filter((x) => x.q.id === single)
     if (workId !== 'all') list = list.filter((x) => x.w.id === workId)
+    if (kind === 'closed') list = list.filter((x) => x.q.type !== 'open')
+    if (kind === 'open') list = list.filter((x) => x.q.type === 'open' && !x.q.exam)
+    if (kind === 'exam') list = list.filter((x) => x.q.type === 'open' && !!x.q.exam)
     if (type !== 'all') list = list.filter((x) => x.q.type === type)
     if (topic !== 'all') list = list.filter((x) => x.q.topic === topic)
     if (mode === 'weak') {
@@ -34,16 +44,19 @@ export default function Practice() {
     return list
     // attempts only matter for weak mode; recomputing on each answer would reshuffle
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [works, workId, type, topic, mode, single])
+  }, [works, workId, type, topic, mode, single, kind])
 
   const topics = [...new Set(works.flatMap((w) => w.questions.map((q) => q.topic)))]
   const [i, setI] = useState(0)
-  useEffect(() => setI(0), [pool.length, workId, type, topic, mode, single])
+  useEffect(() => setI(0), [pool.length, workId, type, topic, mode, single, kind])
   const cur = pool[i % Math.max(pool.length, 1)]
+  const taskWork = kind === 'task' ? works.find((w) => w.id === workId) : undefined
+  if (taskWork?.extras?.task) return <TaskFeedback work={taskWork} />
+  const KIND_TITLE: Record<string, string> = { closed: 'שאלות מהירות', open: 'שאלות פתוחות', exam: 'שאלות בגרות אמיתיות' }
 
   return (
     <div className="fade-in">
-      <PageHeader icon={<PenLine />} title={mode === 'weak' ? 'חזרה על שאלות שטעית בהן' : 'תרגולים'} subtitle="אחרי כל תשובה: מה נכון, למה, מה חסר ומה לזכור" />
+      <PageHeader icon={<PenLine />} title={mode === 'weak' ? 'חזרה על שאלות שטעית בהן' : (kind && KIND_TITLE[kind]) || 'תרגולים'} subtitle="אחרי כל תשובה: מה נכון, למה, מה חסר ומה לזכור. בשאלות פתוחות אפשר לענות בכתב או בקול ולקבל ציון." />
       {!single && (
         <div className="mb-5 flex flex-wrap gap-2">
           <select className="input !w-auto" value={workId} onChange={(e) => setParams(e.target.value === 'all' ? {} : { work: e.target.value })}>
@@ -65,33 +78,33 @@ export default function Practice() {
         <Empty icon={<CheckCircle2 />} title={mode === 'weak' ? 'אין שאלות לחזרה' : 'אין שאלות שמתאימות לסינון'}>{mode === 'weak' ? 'לא נשארו שאלות שטעית בהן. כל הכבוד!' : 'נסה לשנות את הסינון.'}</Empty>
       ) : (
         <>
-          <div className="mb-2 text-sm text-muted">שאלה {(i % pool.length) + 1} מתוך {pool.length}</div>
-          <QuestionCard key={cur.q.id + i} q={cur.q} work={cur.w} onNext={() => setI(i + 1)} last={single !== null} />
+          <div className="mb-2 flex items-center justify-between text-sm text-muted">
+            <span>שאלה {(i % pool.length) + 1} מתוך {pool.length}</span>
+            <AnimatePresence>{streakN >= 2 && <motion.span key={streakN} initial={{ scale: 0.5, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="chip bg-orange-100 font-bold text-orange-700"><Flame size={14} /> {streakN} ברצף!</motion.span>}</AnimatePresence>
+          </div>
+          <div className="mb-4 h-1.5 overflow-hidden rounded-full bg-slate-200"><motion.div className="h-full bg-gradient-to-l from-brand-500 to-violet-500" animate={{ width: `${(((i % pool.length) + 1) / pool.length) * 100}%` }} /></div>
+          <AnimatePresence mode="wait">
+            <motion.div key={cur.q.id + i} initial={{ opacity: 0, x: -24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 24 }} transition={{ duration: 0.25 }}>
+              <QuestionCard q={cur.q} work={cur.w} onNext={() => setI(i + 1)} last={single !== null} onResult={(ok) => setStreakN((n) => (ok ? n + 1 : 0))} />
+            </motion.div>
+          </AnimatePresence>
         </>
       )}
     </div>
   )
 }
 
-export function QuestionCard({ q, work, onNext, last }: { q: Question; work: Work; onNext: () => void; last?: boolean }) {
+export function QuestionCard({ q, work, onNext, last, onResult }: { q: Question; work: Work; onNext: () => void; last?: boolean; onResult?: (correct: boolean) => void }) {
   const [picked, setPicked] = useState<number | boolean | null>(null)
-  const [answer, setAnswer] = useState('')
-  const [revealed, setRevealed] = useState(false)
-  const [ticks, setTicks] = useState<boolean[]>([])
   const [saved, setSaved] = useState(false)
 
   const choose = async (v: number | boolean) => {
     if (picked !== null) return
     setPicked(v)
     const correct = q.type === 'mcq' ? v === q.answer : q.type === 'tf' ? v === q.answer : null
+    if (correct) { void confetti({ particleCount: 60, spread: 70, origin: { y: 0.75 }, scalar: 0.8 }); navigator.vibrate?.(30) } else navigator.vibrate?.([40, 60, 40])
+    onResult?.(!!correct)
     await db.attempts.add({ questionId: q.id, workId: work.id, topic: q.topic, type: q.type, correct, answer: String(v), at: Date.now() })
-  }
-
-  const saveOpen = async () => {
-    if (q.type !== 'open') return
-    const score = ticks.filter(Boolean).length / q.keyPoints.length
-    await db.attempts.add({ questionId: q.id, workId: work.id, topic: q.topic, type: 'open', correct: null, score, answer, at: Date.now() })
-    setSaved(true)
   }
 
   return (
@@ -103,6 +116,7 @@ export function QuestionCard({ q, work, onNext, last }: { q: Question; work: Wor
         <OriginChip origin={q.origin} />
         <span className="mr-auto"><ListenButton label="" text={q.prompt} /></span>
       </div>
+      {q.type === 'open' && q.exam && <a href={q.exam.url} target="_blank" rel="noreferrer" className="mb-2 inline-flex items-center gap-1 rounded-xl bg-orange-50 px-3 py-1.5 text-sm font-semibold text-orange-800">📝 {q.exam.name} <ExternalLink size={13} /></a>}
       <p className="text-lg font-semibold leading-8">{q.prompt}</p>
 
       {q.type === 'mcq' && (
@@ -110,10 +124,10 @@ export function QuestionCard({ q, work, onNext, last }: { q: Question; work: Wor
           {q.options.map((o, idx) => {
             const state = picked === null ? '' : idx === q.answer ? 'border-emerald-500 bg-emerald-50' : picked === idx ? 'border-rose-400 bg-rose-50' : 'opacity-60'
             return (
-              <button key={idx} onClick={() => choose(idx)} className={`flex items-center gap-3 rounded-xl border-2 border-slate-200 px-4 py-3 text-right transition hover:border-brand-500 ${state}`}>
+              <motion.button key={idx} whileTap={{ scale: 0.98 }} animate={picked !== null && picked === idx && idx !== q.answer ? { x: [0, -8, 8, -5, 5, 0] } : picked !== null && idx === q.answer ? { scale: [1, 1.03, 1] } : {}} transition={{ duration: 0.4 }} onClick={() => choose(idx)} className={`flex items-center gap-3 rounded-2xl border-2 border-slate-200 bg-white px-4 py-3.5 text-right transition hover:border-brand-500 ${state}`}>
                 <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-100 text-sm font-bold">{'אבגד'[idx]}</span>
                 {o}
-              </button>
+              </motion.button>
             )
           })}
         </div>
@@ -122,62 +136,19 @@ export function QuestionCard({ q, work, onNext, last }: { q: Question; work: Wor
         <div className="mt-4 grid grid-cols-2 gap-2">
           {[true, false].map((v) => {
             const state = picked === null ? '' : v === q.answer ? 'border-emerald-500 bg-emerald-50' : picked === v ? 'border-rose-400 bg-rose-50' : 'opacity-60'
-            return <button key={String(v)} onClick={() => choose(v)} className={`rounded-xl border-2 border-slate-200 px-4 py-3 font-semibold hover:border-brand-500 ${state}`}>{v ? 'נכון' : 'לא נכון'}</button>
+            return <motion.button whileTap={{ scale: 0.96 }} key={String(v)} onClick={() => choose(v)} className={`rounded-2xl border-2 border-slate-200 bg-white px-4 py-5 text-lg font-bold hover:border-brand-500 ${state}`}>{v ? '👍 נכון' : '👎 לא נכון'}</motion.button>
           })}
         </div>
       )}
       {(q.type === 'mcq' || q.type === 'tf') && picked !== null && (
-        <div className={`fade-in mt-4 rounded-xl p-4 ${picked === q.answer ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}`}>
+        <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className={`mt-4 rounded-2xl p-4 ${picked === q.answer ? 'bg-emerald-50 text-emerald-900' : 'bg-rose-50 text-rose-900'}`}>
           <div className="flex items-center gap-2 font-bold">{picked === q.answer ? <><CheckCircle2 size={18} /> נכון!</> : <><XCircle size={18} /> לא בדיוק</>}</div>
           <p className="mt-1 leading-7"><b>למה: </b>{q.explanation}</p>
           <Sources work={work} ids={q.sources} />
-        </div>
+        </motion.div>
       )}
 
-      {q.type === 'open' && (
-        <div className="mt-4">
-          {q.guidance && (
-            <details className="mb-3 rounded-xl bg-amber-50 p-3 text-sm">
-              <summary className="cursor-pointer font-semibold text-amber-900">איך לגשת לשאלה</summary>
-              <ul className="mt-2 list-disc space-y-1 pr-5">{q.guidance.map((g, i) => <li key={i}>{g}</li>)}</ul>
-            </details>
-          )}
-          <textarea className="input min-h-44 leading-7" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="כתוב כאן את התשובה שלך, כמו בבחינה…" disabled={revealed} />
-          <div className="mt-1 text-xs text-muted">{answer.trim().split(/\s+/).filter(Boolean).length} מילים</div>
-          {!revealed ? (
-            <button className="btn-primary mt-3" onClick={() => setRevealed(true)} disabled={answer.trim().length < 10}>סיימתי, הראה לי מה צריך להיות בתשובה</button>
-          ) : (
-            <div className="fade-in mt-4 space-y-4">
-              <div className="rounded-xl bg-slate-50 p-4">
-                <div className="mb-2 font-bold">סמן אילו נקודות הופיעו בתשובה שלך:</div>
-                <ul className="space-y-1.5">
-                  {q.keyPoints.map((k, idx) => (
-                    <li key={idx}>
-                      <label className="flex cursor-pointer items-start gap-2">
-                        <input type="checkbox" className="mt-1 h-4 w-4 accent-brand-600" checked={!!ticks[idx]} onChange={(e) => { const t = [...ticks]; t[idx] = e.target.checked; setTicks(t) }} disabled={saved} />
-                        <span>{k}</span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                {!saved ? (
-                  <button className="btn-primary mt-3" onClick={saveOpen}><Check size={16} /> שמור את ההערכה</button>
-                ) : (
-                  <OpenFeedback q={q} ticks={ticks} />
-                )}
-              </div>
-              <details className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4" open={saved}>
-                <summary className="cursor-pointer font-bold text-emerald-900">תשובה לדוגמה</summary>
-                <p className="mt-2 leading-8 text-slate-800">{q.modelAnswer}</p>
-                <p className="mt-2 text-xs text-muted">תשובה לדוגמה שנכתבה על סמך החומרים. היא לא מחוון רשמי של משרד החינוך.</p>
-                <Sources work={work} ids={q.sources} />
-              </details>
-              <AIFeedback q={q} work={work} answer={answer} />
-            </div>
-          )}
-        </div>
-      )}
-
+      {q.type === 'open' && <OpenAnswer q={q} work={work} onSaved={() => setSaved(true)} />}
       {(picked !== null || saved) && (
         <div className="mt-5 flex justify-between">
           {last ? <Link to="/practice" className="btn-ghost"><RotateCcw size={15} /> לכל התרגולים</Link> : <span />}
@@ -188,47 +159,84 @@ export function QuestionCard({ q, work, onNext, last }: { q: Question; work: Wor
   )
 }
 
-function OpenFeedback({ q, ticks }: { q: Extract<Question, { type: 'open' }>; ticks: boolean[] }) {
-  const missing = q.keyPoints.filter((_, i) => !ticks[i])
-  const pct = Math.round(((q.keyPoints.length - missing.length) / q.keyPoints.length) * 100)
+type Open = Extract<Question, { type: 'open' }>
+
+/** Answer an open question in writing or out loud, then get a grade. */
+function OpenAnswer({ q, work, onSaved }: { q: Open; work: Work; onSaved: () => void }) {
+  const [how, setHow] = useState<'write' | 'speak'>('write')
+  const [answer, setAnswer] = useState('')
+  const [seconds, setSeconds] = useState(0)
+  const [audio, setAudio] = useState<string | null>(null)
+  const [result, setResult] = useState<GradeResult | null>(null)
+  const input: GradeInput = { prompt: q.prompt, keyPoints: q.keyPoints, modelAnswer: q.modelAnswer, answer, work, concepts, oral: how === 'speak' ? { seconds } : undefined }
+  const submit = async () => {
+    const r = gradeOnDevice(input)
+    setResult(r)
+    await save(r)
+    onSaved()
+  }
+  const save = (r: GradeResult) => db.attempts.add({ questionId: q.id, workId: work.id, topic: q.topic, type: how === 'speak' ? 'oral' : 'open', correct: null, score: r.score / 100, answer, at: Date.now() })
+  const words = answer.trim().split(/\s+/).filter(Boolean).length
   return (
-    <div className="mt-3 rounded-xl bg-white p-3 text-sm ring-1 ring-slate-200">
-      <div className="font-bold">כיסית {pct}% מהנקודות</div>
-      {missing.length > 0 ? (
+    <div className="mt-4">
+      {q.guidance && (
+        <details className="mb-3 rounded-2xl bg-amber-50 p-3 text-sm">
+          <summary className="cursor-pointer font-semibold text-amber-900">איך לגשת לשאלה</summary>
+          <ul className="mt-2 list-disc space-y-1 pr-5">{q.guidance.map((g, i) => <li key={i}>{g}</li>)}</ul>
+        </details>
+      )}
+      {!result && (
         <>
-          <div className="mt-2 font-semibold text-rose-700">מה חסר ואיך לשפר:</div>
-          <ul className="list-disc pr-5">{missing.map((m, i) => <li key={i}>{m}</li>)}</ul>
+          <div className="mb-3 inline-flex rounded-2xl bg-slate-100 p-1">
+            {([['write', 'בכתב', <Keyboard key="k" size={15} />], ['speak', 'בעל פה', <Mic key="m" size={15} />]] as const).map(([k, l, icon]) => (
+              <button key={k} onClick={() => setHow(k)} className={`flex items-center gap-1.5 rounded-xl px-4 py-2 text-sm font-semibold transition ${how === k ? 'bg-white shadow text-brand-700' : 'text-slate-600'}`}>{icon}{l}</button>
+            ))}
+          </div>
+          {how === 'write' ? (
+            <>
+              <textarea className="input min-h-44 leading-7" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="כתוב כאן את התשובה שלך, כמו בבחינה…" />
+              <div className="mt-1 flex justify-between text-xs text-muted"><span>{words} מילים</span>{q.minutes && <span>זמן מומלץ: {q.minutes} דקות</span>}</div>
+            </>
+          ) : (
+            <>
+              <Recorder limit={q.minutes ? Math.min(q.minutes * 20, 240) : 150} onDone={(r) => { setAnswer(r.text); setSeconds(r.seconds); if (r.blob?.size) setAudio(URL.createObjectURL(r.blob)) }} />
+              {audio && <audio src={audio} controls className="mb-2 w-full" />}
+              {(answer || audio) && <>
+                <label className="text-xs font-semibold text-muted">התמלול (אפשר לתקן לפני הבדיקה)</label>
+                <textarea className="input mt-1 min-h-28 leading-7" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder="אם התמלול לא עבד, כתוב כאן בקצרה מה אמרת" />
+              </>}
+            </>
+          )}
+          <button className="btn-primary mt-3 w-full sm:w-auto" onClick={submit} disabled={answer.trim().length < 10}>בדוק את התשובה ותן ציון</button>
         </>
-      ) : <div className="mt-1 text-emerald-700">תשובה מלאה. עכשיו בדוק שהיא כתובה ברצף ומנומקת.</div>}
-      <div className="mt-2 flex items-start gap-1.5 text-slate-600"><Lightbulb size={15} className="mt-0.5 shrink-0 text-amber-500" /> מה לזכור: בבגרות, כל טענה צריכה דוגמה מהיצירה והסבר של המשמעות שלה.</div>
+      )}
+      {result && <GradeReport result={result} input={input} keyPoints={q.keyPoints} modelAnswer={q.modelAnswer} onAI={(r) => { setResult(r); void save(r) }} />}
     </div>
   )
 }
 
-function AIFeedback({ q, work, answer }: { q: Extract<Question, { type: 'open' }>; work: Work; answer: string }) {
-  const cfg = useLiveQuery(getAIConfig)
-  const [res, setRes] = useState<string>('')
-  const [err, setErr] = useState('')
-  const [busy, setBusy] = useState(false)
-  const provider = cfg ? getProvider(cfg) : null
-  if (!provider) return <p className="text-xs text-muted"><Bot size={13} className="inline" /> אפשר לקבל גם משוב מפורט מבינה מלאכותית, אם תחבר ספק AI ב<Link to="/settings#ai" className="font-medium text-brand-600">הגדרות</Link>. זה לא חובה.</p>
-  const ask = async () => {
-    setBusy(true); setErr('')
-    try {
-      const prompt = `שאלה (${work.title}): ${q.prompt}\n\nנקודות שתשובה מלאה צריכה לכלול:\n${q.keyPoints.map((k, i) => `${i + 1}. ${k}`).join('\n')}\n\nתשובה לדוגמה:\n${q.modelAnswer}\n\nהתשובה של התלמיד:\n${answer}\n\nבדוק את התשובה: מה נכון, מה חסר, איך לשפר, ומה לזכור. תן הערכה משוערת בלבד, לא ציון רשמי.`
-      setRes(await provider.chat(TUTOR_SYSTEM, [{ role: 'user', content: prompt }]))
-    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
-  }
+/** Feedback on the final assignment's essay, using its rubric. */
+function TaskFeedback({ work }: { work: Work }) {
+  const task = work.extras!.task!
+  const row = useLiveQuery(() => getSetting<Record<string, string>>(`task-table:${work.id}`, {}), [work.id])
+  const [answer, setAnswer] = useState<string | null>(null)
+  const [result, setResult] = useState<GradeResult | null>(null)
+  const text = answer ?? row?.essay ?? ''
+  const keyPoints = ['תיאור מדויק של האירוע או הדמות מהרומן', 'תיאור ברור של האירוע האקטואלי', 'דמיון בגורמים בין שני האירועים', 'הבדלים בין האירועים', 'תוצאות ומשמעויות בשני ההקשרים', 'מסקנה על טבע האדם והחברה', 'פרט, סמל או ציטוט מהרומן שמחזק את הטענה']
+  const input: GradeInput = { prompt: `${task.title}. ${task.summary} קריטריונים: ${task.criteria.map((c) => `${c.name} ${c.weight}%`).join(', ')}`, keyPoints, answer: text, work, concepts }
   return (
-    <div className="rounded-xl border border-orange-200 bg-orange-50/50 p-4">
-      {!res && <button className="btn-soft" onClick={ask} disabled={busy}><Bot size={15} /> {busy ? 'בודק…' : 'קבל משוב מפורט מ-AI'}</button>}
-      {err && <p className="mt-2 text-sm text-rose-700">{err}</p>}
-      {res && (
-        <>
-          <div className="mb-1 flex items-center gap-2"><OriginChip origin="ai" /><span className="text-xs text-muted">הערכה משוערת של AI. לא ציון בגרות רשמי.</span></div>
-          <p className="whitespace-pre-wrap leading-7">{res}</p>
-        </>
-      )}
+    <div>
+      <PageHeader icon={<PenLine />} title="משוב על המטלה המסכמת" subtitle={task.title} />
+      <section className="card p-5">
+        {!result ? (
+          <>
+            <textarea className="input min-h-64 leading-7" value={text} onChange={(e) => setAnswer(e.target.value)} placeholder="הדבק כאן את הניתוח שלך, או כתוב אותו בלשונית המטלה בעמוד היצירה" />
+            <div className="mt-1 text-xs text-muted">{text.trim().split(/\s+/).filter(Boolean).length} מילים (נדרש כ-500)</div>
+            <button className="btn-primary mt-3" onClick={() => setResult(gradeOnDevice(input))} disabled={text.trim().length < 30}>קבל משוב</button>
+          </>
+        ) : <GradeReport result={result} input={input} keyPoints={keyPoints} onAI={setResult} />}
+        <Link to={`/works/${work.id}?tab=task`} className="btn-ghost mt-3"><RotateCcw size={15} /> חזרה למטלה</Link>
+      </section>
     </div>
   )
 }

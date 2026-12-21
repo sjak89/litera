@@ -52,3 +52,11 @@ export const sources: SourceDoc[] = [
   { id: 'vid-evil', title: 'בעל זבוב – הרוע שבפנים', kind: 'video', origin: 'uploaded', fileType: 'mp4', url: d('1T13lzcLFbyfFxKU-qInpktrU4Dhz9dcl') },
   { id: 'vid-leaders', title: 'עימות המנהיגות – ראלף נגד ג\'ק', kind: 'video', origin: 'uploaded', fileType: 'mp4', url: d('1RTJv75zOedM_2S4q1uphGCQjgpzLbMdU') },
 ]
+
+// Published Bagrut exams (Ministry of Education). The novel questions in
+// these exams are general ("a novel you studied"), so they apply to this book.
+export const examSources: SourceDoc[] = [
+  { id: 'exam-2019-8281', title: 'בחינת בגרות בספרות, קיץ תשע"ט (2019), שאלון 8281', kind: 'bagrut', origin: 'external', fileType: 'pdf', url: 'https://meyda.education.gov.il/sheeloney_bagrut/2019/6/HEB/8281.pdf' },
+  { id: 'exam-2014-904441', title: 'בחינת בגרות בספרות, קיץ תשע"ד (2014), שאלון 904441', kind: 'bagrut', origin: 'external', fileType: 'pdf', url: 'https://meyda.education.gov.il/sheeloney_bagrut/2014/6/HEB/904441.PDF', note: '"בעל זבוב" מופיע ברשימת הרומנים המתורגמים בנספח הבחינה.' },
+  { id: 'exam-2024-9392', title: 'בחינת בגרות בספרות, קיץ תשפ"ד (2024), שאלון 9392', kind: 'bagrut', origin: 'external', fileType: 'pdf', url: 'https://meyda.education.gov.il/sheeloney_bagrut/2024/6/HEB/9392.pdf' },
+]

@@ -19,6 +19,7 @@ const Tutor = lazy(() => import('./pages/Tutor'))
 const Progress = lazy(() => import('./pages/Progress'))
 const Settings = lazy(() => import('./pages/Settings'))
 const Search = lazy(() => import('./pages/Search'))
+const Oral = lazy(() => import('./pages/Oral'))
 
 export default function App() {
   useEffect(() => {
@@ -46,6 +47,7 @@ export default function App() {
             <Route path="/progress" element={<Progress />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/search" element={<Search />} />
+            <Route path="/oral" element={<Oral />} />
             <Route path="*" element={<Home />} />
           </Routes>
         </Suspense>

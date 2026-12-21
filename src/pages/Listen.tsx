@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Gauge, Headphones, Pause, Play, Repeat, SkipBack, SkipForward, Square } from 'lucide-react'
 import type { Work } from '../content/types'
 import { useWorks } from '../lib/works'
 import { reader } from '../lib/tts'
 import { useReader } from '../components/useReader'
-import { Empty, PageHeader } from '../components/ui'
+import { Empty, PageHeader, VoiceHelp } from '../components/ui'
 
 function tracks(w: Work): { id: string; title: string; text: string[] }[] {
   return [
@@ -25,19 +25,11 @@ export default function Listen() {
   const st = useReader()
   const [rate, setRate] = useState(1)
   const [active, setActive] = useState('')
-  const [hasVoice, setHasVoice] = useState(true)
-  useEffect(() => {
-    if (!reader.supported) return
-    const check = () => setHasVoice(!!reader.hebrewVoice())
-    check()
-    speechSynthesis.addEventListener?.('voiceschanged', check)
-    return () => speechSynthesis.removeEventListener?.('voiceschanged', check)
-  }, [])
   if (!reader.supported) return <Empty icon={<Headphones />} title="הדפדפן הזה לא תומך בהקראה" />
   return (
     <div className="fade-in">
       <PageHeader icon={<Headphones />} title="הקראות" subtitle="האזנה לסיכומים ולהסברים, עם מהירות מתכווננת, השהיה וחזרה" />
-      {!hasVoice && <div className="mb-4 rounded-xl bg-amber-50 p-3 text-sm text-amber-900">לא נמצא קול עברי במכשיר. באייפון: הגדרות ← נגישות ← תוכן מוקרא ← קולות ← עברית. ב-Windows: הגדרות ← זמן ושפה ← דיבור.</div>}
+      <div className="mb-4"><VoiceHelp /></div>
       <section className="card mb-5 p-5">
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn-ghost !p-2" onClick={() => reader.back()} disabled={!st.speaking}><SkipForward size={20} /></button>
@@ -57,7 +49,7 @@ export default function Listen() {
           <h2 className="mb-3 text-lg font-bold">{w.title}</h2>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {tracks(w).map((t) => (
-              <button key={t.id} onClick={() => { setActive(w.id + t.id); reader.setRate(rate); reader.play(t.text) }} className={`card flex items-center gap-3 p-4 text-right transition hover:shadow-lg ${active === w.id + t.id && st.speaking ? 'ring-2 ring-brand-500' : ''}`}>
+              <button key={t.id} onClick={() => { setActive(w.id + t.id); reader.setRate(rate); reader.play(t.text, w.id + t.id) }} className={`card flex items-center gap-3 p-4 text-right transition hover:shadow-lg ${active === w.id + t.id && st.speaking ? 'ring-2 ring-brand-500' : ''}`}>
                 <div className="grid h-10 w-10 place-items-center rounded-full bg-brand-50 text-brand-600"><Play size={18} /></div>
                 <div><div className="font-bold">{t.title}</div><div className="text-xs text-muted">{t.text.length} קטעים</div></div>
               </button>

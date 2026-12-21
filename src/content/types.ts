@@ -143,7 +143,25 @@ export type Question =
       bagrut?: boolean
       /** guidance on how to read the question (from the teacher doc) */
       guidance?: string[]
+      /** a question taken from a published Bagrut exam */
+      exam?: { name: string; url: string }
+      /** suggested time in minutes, used by the exam simulator */
+      minutes?: number
     }
+
+/** Lighter, more visual material that makes a work fun to explore. */
+export interface WorkExtras {
+  /** swipeable "story" cards: the work in a minute */
+  stories: { title: string; text: string; art: string; color: string }[]
+  facts: { text: string; sources: string[] }[]
+  /** per chapter: how much of "civilisation" is left (0-100) and an illustration id */
+  arc: { civ: number; art: string; label: string }[]
+  relations: { a: string; b: string; label: string; kind: 'ally' | 'enemy' | 'complex' }[]
+  /** prompts for oral-exam practice */
+  oral: { id: string; prompt: string; keyPoints: string[]; tips: string[]; seconds: number }[]
+  /** a graded assignment from the uploaded material */
+  task?: { title: string; due?: string; summary: string; steps: string[]; criteria: { name: string; weight: number; desc: string }[]; events: string[]; tips: string[]; sources: string[] }
+}
 
 export interface Flashcard {
   front: string
@@ -197,6 +215,7 @@ export interface Work {
     exam: Block[]
     deep: Block[]
   }
+  extras?: WorkExtras
   authorBio?: Block[]
   context?: Block[]
   chapters: Chapter[]
