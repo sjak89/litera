@@ -91,23 +91,39 @@ export async function geminiGenerate(c: AIConfig, system: string, contents: { ro
     }),
   })
   if (res.status === 429) throw new Error('הגעת למכסה החינמית של Gemini לעכשיו. נסה שוב בעוד דקה, או מחר אם נגמרה המכסה היומית.')
-  if (!res.ok) throw new Error(`שגיאה מ-Gemini (${res.status}): ${(await res.text()).slice(0, 200)}`)
+  if (!res.ok) throw new Error(`שגיאה מ-Gemini: ${await googleError(res)}`)
   const data = await res.json()
   const cand = data.candidates?.[0]
   if (!cand?.content) throw new Error(cand?.finishReason === 'SAFETY' ? 'Gemini סירב לענות על הבקשה הזו.' : 'לא התקבלה תשובה מ-Gemini.')
   return (cand.content.parts as GeminiPart[]).map((p) => p.text ?? '').join('')
 }
 
+async function googleError(res: Response): Promise<string> {
+  const t = await res.text()
+  try { const e = JSON.parse(t).error; return `${res.status} ${e?.status ?? ''}: ${e?.message ?? t}`.slice(0, 300) } catch { return `${res.status}: ${t.slice(0, 200)}` }
+}
+
 /** Picks the newest Flash model this key can use (the free tier's model list changes over time). */
 export async function pickGeminiModel(apiKey: string): Promise<string> {
   const res = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } })
-  if (!res.ok) throw new Error(res.status === 400 || res.status === 403 ? 'המפתח לא תקין. העתק אותו שוב מ-AI Studio.' : `שגיאה מ-Gemini (${res.status})`)
-  const data = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
-  const names = (data.models ?? []).filter((m) => m.supportedGenerationMethods?.includes('generateContent')).map((m) => m.name.replace('models/', ''))
-  const flash = names.filter((n) => /^gemini-[\d.]+-flash$/.test(n))
-  const ver = (n: string) => parseFloat(n.split('-')[1])
-  flash.sort((a, b) => ver(b) - ver(a))
-  return flash[0] ?? names.find((n) => n.includes('flash')) ?? DEFAULT_MODELS.gemini
+  if (res.ok) {
+    const data = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
+    const names = (data.models ?? []).filter((m) => m.supportedGenerationMethods?.includes('generateContent')).map((m) => m.name.replace('models/', ''))
+    const flash = names.filter((n) => /^gemini-[\d.]+-flash$/.test(n))
+    const ver = (n: string) => parseFloat(n.split('-')[1])
+    flash.sort((a, b) => ver(b) - ver(a))
+    const pick = flash[0] ?? names.find((n) => n.includes('flash'))
+    if (pick) return pick
+  }
+  // Some keys (the newer "AQ." auth keys) may not list models: try known Flash models directly.
+  let last = res.ok ? '' : await googleError(res)
+  for (const m of ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash']) {
+    const r = await fetch(`${GEMINI}/models/${m}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 5 } }) })
+    if (r.ok) return m
+    last = await googleError(r)
+    if (r.status === 401 || r.status === 403) break
+  }
+  throw new Error(`Google דחה את המפתח. ההודעה מ-Google: ${last}`)
 }
 
 export async function blobToBase64(b: Blob): Promise<string> {
