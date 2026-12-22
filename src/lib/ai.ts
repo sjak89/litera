@@ -79,23 +79,40 @@ const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
 export interface GeminiPart { text?: string; inline_data?: { mime_type: string; data: string } }
 
+const GEMINI_FALLBACKS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-lite-latest']
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+
 export async function geminiGenerate(c: AIConfig, system: string, contents: { role: 'user' | 'model'; parts: GeminiPart[] }[], json = false): Promise<string> {
-  const model = c.model || DEFAULT_MODELS.gemini
-  const res = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.apiKey },
-    body: JSON.stringify({
-      system_instruction: { parts: [{ text: system }] },
-      contents,
-      generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.6 },
-    }),
+  const models = [...new Set([c.model || DEFAULT_MODELS.gemini, ...GEMINI_FALLBACKS])]
+  const body = JSON.stringify({
+    system_instruction: { parts: [{ text: system }] },
+    contents,
+    generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.6 },
   })
-  if (res.status === 429) throw new Error('הגעת למכסה החינמית של Gemini לעכשיו. נסה שוב בעוד דקה, או מחר אם נגמרה המכסה היומית.')
-  if (!res.ok) throw new Error(`שגיאה מ-Gemini: ${await googleError(res)}`)
-  const data = await res.json()
-  const cand = data.candidates?.[0]
-  if (!cand?.content) throw new Error(cand?.finishReason === 'SAFETY' ? 'Gemini סירב לענות על הבקשה הזו.' : 'לא התקבלה תשובה מ-Gemini.')
-  return (cand.content.parts as GeminiPart[]).map((p) => p.text ?? '').join('')
+  let last = ''
+  let quota = false
+  // Google's free tier is sometimes overloaded (5xx) or out of quota for one model (429):
+  // retry a moment later, then move on to the next Flash model.
+  for (const model of models) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const res = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.apiKey }, body,
+      })
+      if (res.ok) {
+        const data = await res.json()
+        const cand = data.candidates?.[0]
+        if (!cand?.content) throw new Error(cand?.finishReason === 'SAFETY' ? 'Gemini סירב לענות על הבקשה הזו.' : 'לא התקבלה תשובה מ-Gemini.')
+        return (cand.content.parts as GeminiPart[]).map((p) => p.text ?? '').join('')
+      }
+      last = await googleError(res)
+      if (res.status === 401 || res.status === 403 || res.status === 400) throw new Error(`שגיאה מ-Gemini: ${last}`)
+      if (res.status === 429) { quota = true; break }
+      if (res.status === 404) break
+      await sleep(1200 * (attempt + 1))
+    }
+  }
+  if (quota) throw new Error('הגעת למכסה החינמית של Gemini לעכשיו. נסה שוב בעוד דקה, או מחר אם נגמרה המכסה היומית.')
+  throw new Error(`השרתים של Google עמוסים כרגע. נסה שוב בעוד דקה. (${last})`)
 }
 
 async function googleError(res: Response): Promise<string> {
