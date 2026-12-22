@@ -3,6 +3,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useLocation } from 'react-router-dom'
 import { Bell, Bot, CalendarDays, Mic, Database, Download, HardDrive, Library, Settings as SettingsIcon, ShieldCheck, Upload } from 'lucide-react'
 import { db, getSetting, requestPersistentStorage, setSetting, uid } from '../db/db'
+import { setGeminiStatus } from '../lib/ai'
 import { createPushBundle, pushSupport, repoSecretsUrl, testLocalNotification } from '../lib/push'
 import { DEFAULT_MODELS, getAIConfig, getProvider, pickGeminiModel, saveAIConfig, type AIConfig, type ProviderId } from '../lib/ai'
 import { exportBackup, importBackup } from '../lib/backup'
@@ -104,7 +105,8 @@ function AISettings() {
   const choose = (provider: ProviderId) => { setTest(''); set({ provider, apiKey: provider === c.provider ? c.apiKey : '', model: provider === c.provider ? c.model : DEFAULT_MODELS[provider] }) }
   const check = async () => {
     let cfg = c
-    setTest('בודק… (אם השרת עמוס זה יכול לקחת עד חצי דקה)')
+    setTest('בודק…')
+    setGeminiStatus((m) => setTest('בודק… ' + m))
     try {
       if (cfg.provider === 'gemini') { cfg = { ...cfg, model: await pickGeminiModel(cfg.apiKey) }; setC(cfg) }
       await saveAIConfig(cfg)
@@ -112,7 +114,13 @@ function AISettings() {
       if (!p) return setTest('חסר מפתח.')
       const r = await p.chat('ענה במשפט אחד קצר בעברית.', [{ role: 'user', content: 'תגיד שלום לתלמיד שמתכונן לבגרות בספרות.' }])
       setTest(`✓ מחובר${cfg.provider === 'gemini' ? ` (${cfg.model})` : ''}! ` + r.slice(0, 80))
-    } catch (e) { setTest('החיבור נכשל: ' + (e instanceof Error ? e.message : e)) }
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e)
+      // The key itself was accepted; only Google's servers are busy right now.
+      if (cfg.provider === 'gemini' && cfg.model && /עמוסים|מכסה/.test(m)) setTest(`✓ המפתח תקין ונשמר (${cfg.model}). ${m}`)
+      else setTest('החיבור נכשל: ' + m)
+    }
+    finally { setGeminiStatus(null) }
   }
   const P = c.provider
   const options: [ProviderId, string, string, string][] = [

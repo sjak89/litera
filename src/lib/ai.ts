@@ -82,6 +82,19 @@ export interface GeminiPart { text?: string; inline_data?: { mime_type: string; 
 const GEMINI_FALLBACKS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
+/** Optional progress reporter, e.g. for the connection test in Settings. */
+export let geminiStatus: ((msg: string) => void) | null = null
+export const setGeminiStatus = (fn: ((msg: string) => void) | null) => { geminiStatus = fn }
+
+/** fetch with a time limit, so a stuck request never leaves the screen on "checking…" forever */
+async function gfetch(url: string, init: RequestInit, ms = 25000): Promise<Response> {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), ms)
+  try { return await fetch(url, { ...init, signal: ctl.signal }) }
+  catch (e) { if (ctl.signal.aborted) return new Response(JSON.stringify({ error: { status: 'TIMEOUT', message: `no answer within ${ms / 1000}s` } }), { status: 504 }); throw new Error('אין חיבור לאינטרנט, או שהבקשה נחסמה. ' + (e instanceof Error ? e.message : '')) }
+  finally { clearTimeout(t) }
+}
+
 export async function geminiGenerate(c: AIConfig, system: string, contents: { role: 'user' | 'model'; parts: GeminiPart[] }[], json = false): Promise<string> {
   const models = [...new Set([c.model || DEFAULT_MODELS.gemini, ...GEMINI_FALLBACKS])]
   const body = JSON.stringify({
@@ -93,9 +106,12 @@ export async function geminiGenerate(c: AIConfig, system: string, contents: { ro
   let quota = false
   // Google's free tier is sometimes overloaded (5xx) or out of quota for one model (429):
   // retry a moment later, then move on to the next Flash model.
+  const deadline = Date.now() + 75000
   for (const model of models) {
-    for (let attempt = 0; attempt < 3; attempt++) {
-      const res = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() > deadline) break
+      geminiStatus?.(`מנסה את ${model}${attempt ? ' (ניסיון נוסף)' : ''}…`)
+      const res = await gfetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.apiKey }, body,
       })
       if (res.ok) {
@@ -108,7 +124,8 @@ export async function geminiGenerate(c: AIConfig, system: string, contents: { ro
       if (res.status === 401 || res.status === 403 || res.status === 400) throw new Error(`שגיאה מ-Gemini: ${last}`)
       if (res.status === 429) { quota = true; break }
       if (res.status === 404) break
-      await sleep(1200 * (attempt + 1))
+      geminiStatus?.(`${model} עמוס (${res.status}), ממשיך…`)
+      await sleep(1000)
     }
   }
   if (quota) throw new Error('הגעת למכסה החינמית של Gemini לעכשיו. נסה שוב בעוד דקה, או מחר אם נגמרה המכסה היומית.')
@@ -122,7 +139,8 @@ async function googleError(res: Response): Promise<string> {
 
 /** Picks the newest Flash model this key can use (the free tier's model list changes over time). */
 export async function pickGeminiModel(apiKey: string): Promise<string> {
-  const res = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } })
+  geminiStatus?.('בודק את המפתח מול Google…')
+  const res = await gfetch(`${GEMINI}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } }, 15000)
   if (res.ok) {
     const data = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
     const names = (data.models ?? []).filter((m) => m.supportedGenerationMethods?.includes('generateContent')).map((m) => m.name.replace('models/', ''))
@@ -136,10 +154,12 @@ export async function pickGeminiModel(apiKey: string): Promise<string> {
   // Some keys (the newer "AQ." auth keys) may not list models: try known Flash models directly.
   let last = res.ok ? '' : await googleError(res)
   for (const m of ['gemini-2.5-flash', 'gemini-flash-latest', 'gemini-2.0-flash']) {
-    const r = await fetch(`${GEMINI}/models/${m}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 5 } }) })
+    geminiStatus?.(`מנסה את ${m}…`)
+    const r = await gfetch(`${GEMINI}/models/${m}:generateContent`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'hi' }] }], generationConfig: { maxOutputTokens: 5 } }) })
     if (r.ok) return m
     last = await googleError(r)
     if (r.status === 401 || r.status === 403) break
+    if (r.status === 429 || r.status >= 500) return m // the key works; the model is just busy right now
   }
   throw new Error(`Google דחה את המפתח. ההודעה מ-Google: ${last}`)
 }
