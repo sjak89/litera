@@ -104,7 +104,7 @@ function AISettings() {
   const choose = (provider: ProviderId) => { setTest(''); set({ provider, apiKey: provider === c.provider ? c.apiKey : '', model: provider === c.provider ? c.model : DEFAULT_MODELS[provider] }) }
   const check = async () => {
     let cfg = c
-    setTest('בודק…')
+    setTest('בודק… (אם השרת עמוס זה יכול לקחת עד חצי דקה)')
     try {
       if (cfg.provider === 'gemini') { cfg = { ...cfg, model: await pickGeminiModel(cfg.apiKey) }; setC(cfg) }
       await saveAIConfig(cfg)
@@ -179,6 +179,7 @@ function AISettings() {
         {P === 'none' && <button className="btn-soft" onClick={async () => { await saveAIConfig(c); setTest('נשמר. האפליקציה עובדת בלי AI.') }}>שמירה</button>}
         {P !== 'openai-compatible' && <button className="btn-ghost text-xs" onClick={() => choose('openai-compatible')}>ספק אחר (מתקדם)</button>}
       </div>
+      <p className="mt-3 text-[11px] text-slate-400" dir="ltr">LITERA build {__BUILD__}</p>
       {test && <p className={`mt-2 text-sm ${test.startsWith('✓') ? 'font-semibold text-emerald-700' : ''}`}>{test}</p>}
     </Card>
   )

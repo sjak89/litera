@@ -79,7 +79,7 @@ const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
 
 export interface GeminiPart { text?: string; inline_data?: { mime_type: string; data: string } }
 
-const GEMINI_FALLBACKS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-lite-latest']
+const GEMINI_FALLBACKS = ['gemini-flash-latest', 'gemini-2.5-flash', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 
 export async function geminiGenerate(c: AIConfig, system: string, contents: { role: 'user' | 'model'; parts: GeminiPart[] }[], json = false): Promise<string> {
@@ -129,7 +129,8 @@ export async function pickGeminiModel(apiKey: string): Promise<string> {
     const flash = names.filter((n) => /^gemini-[\d.]+-flash$/.test(n))
     const ver = (n: string) => parseFloat(n.split('-')[1])
     flash.sort((a, b) => ver(b) - ver(a))
-    const pick = flash[0] ?? names.find((n) => n.includes('flash'))
+    // Stable aliases first: the newest preview models are often "high demand" on the free tier.
+    const pick = ['gemini-flash-latest', 'gemini-2.5-flash'].find((m) => names.includes(m)) ?? flash[0] ?? names.find((n) => n.includes('flash'))
     if (pick) return pick
   }
   // Some keys (the newer "AQ." auth keys) may not list models: try known Flash models directly.

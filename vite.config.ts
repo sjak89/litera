@@ -6,6 +6,7 @@ import { VitePWA } from 'vite-plugin-pwa'
 // base: './' lets the built app run from any folder or sub-path
 // (GitHub Pages, Netlify, a USB stick served locally, etc.).
 export default defineConfig({
+  define: { __BUILD__: JSON.stringify(new Date().toISOString().slice(0, 16).replace('T', ' ')) },
   base: './',
   plugins: [
     react(),
