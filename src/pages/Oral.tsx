@@ -78,7 +78,7 @@ function Session({ p, onBack, onNext }: { p: Prompt; onBack: () => void; onNext:
   const [text, setText] = useState('')
   const [audio, setAudio] = useState<string | null>(null)
   const [result, setResult] = useState<GradeResult | null>(null)
-  const input: GradeInput = { prompt: p.prompt, keyPoints: p.keyPoints, modelAnswer: p.modelAnswer, answer: text, work: p.work, concepts, oral: { seconds: rec?.seconds ?? 0 } }
+  const input: GradeInput = { prompt: p.prompt, keyPoints: p.keyPoints, modelAnswer: p.modelAnswer, answer: text, work: p.work, concepts, oral: { seconds: rec?.seconds ?? 0 }, audio: rec?.blob ?? undefined }
   const save = (r: GradeResult) => db.attempts.add({ questionId: p.id, workId: p.work.id, topic: 'בעל פה', type: 'oral', correct: null, score: r.score / 100, answer: text, at: Date.now() })
   const grade = () => { const r = gradeOnDevice(input); setResult(r); void save(r) }
   return (
@@ -102,7 +102,7 @@ function Session({ p, onBack, onNext }: { p: Prompt; onBack: () => void; onNext:
             <>
               <label className="text-xs font-semibold text-muted">מה שזוהה מהדיבור (אפשר לתקן)</label>
               <textarea className="input mt-1 min-h-28 leading-7" value={text} onChange={(e) => setText(e.target.value)} placeholder="אם הזיהוי לא עבד, כתוב בקצרה מה אמרת" />
-              <button className="btn-primary mt-3 w-full" disabled={text.trim().length < 10} onClick={grade}>תן לי ציון</button>
+              <button className="btn-primary mt-3 w-full" disabled={text.trim().length < 10 && !rec?.blob?.size} onClick={grade}>תן לי ציון</button>
             </>
           )}
         </>

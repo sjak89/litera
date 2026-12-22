@@ -167,8 +167,9 @@ function OpenAnswer({ q, work, onSaved }: { q: Open; work: Work; onSaved: () => 
   const [answer, setAnswer] = useState('')
   const [seconds, setSeconds] = useState(0)
   const [audio, setAudio] = useState<string | null>(null)
+  const [blob, setBlob] = useState<Blob | undefined>()
   const [result, setResult] = useState<GradeResult | null>(null)
-  const input: GradeInput = { prompt: q.prompt, keyPoints: q.keyPoints, modelAnswer: q.modelAnswer, answer, work, concepts, oral: how === 'speak' ? { seconds } : undefined }
+  const input: GradeInput = { prompt: q.prompt, keyPoints: q.keyPoints, modelAnswer: q.modelAnswer, answer, work, concepts, oral: how === 'speak' ? { seconds } : undefined, audio: how === 'speak' ? blob : undefined }
   const submit = async () => {
     const r = gradeOnDevice(input)
     setResult(r)
@@ -199,7 +200,7 @@ function OpenAnswer({ q, work, onSaved }: { q: Open; work: Work; onSaved: () => 
             </>
           ) : (
             <>
-              <Recorder limit={q.minutes ? Math.min(q.minutes * 20, 240) : 150} onDone={(r) => { setAnswer(r.text); setSeconds(r.seconds); if (r.blob?.size) setAudio(URL.createObjectURL(r.blob)) }} />
+              <Recorder limit={q.minutes ? Math.min(q.minutes * 20, 240) : 150} onDone={(r) => { setAnswer(r.text); setSeconds(r.seconds); setBlob(r.blob ?? undefined); if (r.blob?.size) setAudio(URL.createObjectURL(r.blob)) }} />
               {audio && <audio src={audio} controls className="mb-2 w-full" />}
               {(answer || audio) && <>
                 <label className="text-xs font-semibold text-muted">התמלול (אפשר לתקן לפני הבדיקה)</label>
@@ -207,7 +208,7 @@ function OpenAnswer({ q, work, onSaved }: { q: Open; work: Work; onSaved: () => 
               </>}
             </>
           )}
-          <button className="btn-primary mt-3 w-full sm:w-auto" onClick={submit} disabled={answer.trim().length < 10}>בדוק את התשובה ותן ציון</button>
+          <button className="btn-primary mt-3 w-full sm:w-auto" onClick={submit} disabled={answer.trim().length < 10 && !(how === 'speak' && blob?.size)}>בדוק את התשובה ותן ציון</button>
         </>
       )}
       {result && <GradeReport result={result} input={input} keyPoints={q.keyPoints} modelAnswer={q.modelAnswer} onAI={(r) => { setResult(r); void save(r) }} />}

@@ -18,6 +18,8 @@ export default defineConfig({
         // including the OCR engine and PDF worker.
         globPatterns: ['**/*.{js,css,html,svg,png,woff2,wasm,mjs,traineddata,gz}'],
         maximumFileSizeToCacheInBytes: 30 * 1024 * 1024,
+        // push + notification click handlers for the daily reminder
+        importScripts: ['push-sw.js'],
       },
       manifest: {
         name: 'LITERA – לומדים ספרות לבגרות',

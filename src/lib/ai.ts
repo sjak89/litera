@@ -3,7 +3,7 @@
 // pasting their own key in Settings; it is stored only on this device.
 import { getSetting, setSetting } from '../db/db'
 
-export type ProviderId = 'none' | 'anthropic' | 'openai-compatible'
+export type ProviderId = 'none' | 'gemini' | 'anthropic' | 'openai-compatible'
 
 export interface AIConfig {
   provider: ProviderId
@@ -14,7 +14,7 @@ export interface AIConfig {
 }
 
 export const DEFAULT_AI: AIConfig = { provider: 'none', apiKey: '', model: '', baseUrl: 'https://api.openai.com/v1' }
-export const DEFAULT_MODELS: Record<ProviderId, string> = { none: '', anthropic: 'claude-opus-5-5', 'openai-compatible': '' }
+export const DEFAULT_MODELS: Record<ProviderId, string> = { none: '', gemini: 'gemini-2.5-flash', anthropic: 'claude-opus-5-5', 'openai-compatible': '' }
 
 export async function getAIConfig(): Promise<AIConfig> {
   return { ...DEFAULT_AI, ...(await getSetting<Partial<AIConfig>>('ai', {})) }
@@ -73,8 +73,61 @@ class OpenAICompatibleProvider implements AIProvider {
   }
 }
 
+// Google Gemini: has a free tier (key from aistudio.google.com, no credit card)
+// and accepts audio directly, so it can hear the oral answer itself.
+const GEMINI = 'https://generativelanguage.googleapis.com/v1beta'
+
+export interface GeminiPart { text?: string; inline_data?: { mime_type: string; data: string } }
+
+export async function geminiGenerate(c: AIConfig, system: string, contents: { role: 'user' | 'model'; parts: GeminiPart[] }[], json = false): Promise<string> {
+  const model = c.model || DEFAULT_MODELS.gemini
+  const res = await fetch(`${GEMINI}/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': c.apiKey },
+    body: JSON.stringify({
+      system_instruction: { parts: [{ text: system }] },
+      contents,
+      generationConfig: json ? { responseMimeType: 'application/json', temperature: 0.2 } : { temperature: 0.6 },
+    }),
+  })
+  if (res.status === 429) throw new Error('הגעת למכסה החינמית של Gemini לעכשיו. נסה שוב בעוד דקה, או מחר אם נגמרה המכסה היומית.')
+  if (!res.ok) throw new Error(`שגיאה מ-Gemini (${res.status}): ${(await res.text()).slice(0, 200)}`)
+  const data = await res.json()
+  const cand = data.candidates?.[0]
+  if (!cand?.content) throw new Error(cand?.finishReason === 'SAFETY' ? 'Gemini סירב לענות על הבקשה הזו.' : 'לא התקבלה תשובה מ-Gemini.')
+  return (cand.content.parts as GeminiPart[]).map((p) => p.text ?? '').join('')
+}
+
+/** Picks the newest Flash model this key can use (the free tier's model list changes over time). */
+export async function pickGeminiModel(apiKey: string): Promise<string> {
+  const res = await fetch(`${GEMINI}/models?pageSize=200`, { headers: { 'x-goog-api-key': apiKey } })
+  if (!res.ok) throw new Error(res.status === 400 || res.status === 403 ? 'המפתח לא תקין. העתק אותו שוב מ-AI Studio.' : `שגיאה מ-Gemini (${res.status})`)
+  const data = await res.json() as { models?: { name: string; supportedGenerationMethods?: string[] }[] }
+  const names = (data.models ?? []).filter((m) => m.supportedGenerationMethods?.includes('generateContent')).map((m) => m.name.replace('models/', ''))
+  const flash = names.filter((n) => /^gemini-[\d.]+-flash$/.test(n))
+  const ver = (n: string) => parseFloat(n.split('-')[1])
+  flash.sort((a, b) => ver(b) - ver(a))
+  return flash[0] ?? names.find((n) => n.includes('flash')) ?? DEFAULT_MODELS.gemini
+}
+
+export async function blobToBase64(b: Blob): Promise<string> {
+  const buf = new Uint8Array(await b.arrayBuffer())
+  let s = ''
+  for (let i = 0; i < buf.length; i += 0x8000) s += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+  return btoa(s)
+}
+
+class GeminiProvider implements AIProvider {
+  private c: AIConfig
+  constructor(c: AIConfig) { this.c = c }
+  chat(system: string, messages: ChatMsg[]) {
+    return geminiGenerate(this.c, system, messages.map((m) => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })))
+  }
+}
+
 export function getProvider(c: AIConfig): AIProvider | null {
   if (!aiEnabled(c)) return null
+  if (c.provider === 'gemini') return new GeminiProvider(c)
   if (c.provider === 'anthropic') return new AnthropicProvider(c)
   if (c.provider === 'openai-compatible') return new OpenAICompatibleProvider(c)
   return null

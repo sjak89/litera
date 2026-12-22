@@ -1,0 +1,39 @@
+# Daily practice notification to the iPhone (free: scheduled jobs on a public repo).
+# One-time setup: in the app, Settings → Daily reminder → "Turn on notifications",
+# then save the value it shows as the repository secret LITERA_PUSH.
+name: Daily reminder
+on:
+  schedule:
+    - cron: '0,30 3-21 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Send now (test)'
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    env:
+      LITERA_PUSH: ${{ secrets.LITERA_PUSH }}
+      FORCE: ${{ inputs.force || 'false' }}
+    steps:
+      - name: Is it time?
+        id: when
+        run: |
+          if [ -z "$LITERA_PUSH" ]; then echo "No LITERA_PUSH secret yet."; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+          H=$(echo "$LITERA_PUSH" | jq -r .hour); M=$(echo "$LITERA_PUSH" | jq -r '.minute // 0')
+          NOW=$((10#$(TZ=Asia/Jerusalem date +%H) * 60 + 10#$(TZ=Asia/Jerusalem date +%M))); T=$((H * 60 + M))
+          if [ "$FORCE" = "true" ] || { [ $NOW -ge $T ] && [ $NOW -lt $((T + 30)) ]; }; then echo "go=true" >> "$GITHUB_OUTPUT"; else echo "go=false" >> "$GITHUB_OUTPUT"; echo "Not time yet."; fi
+      - if: steps.when.outputs.go == 'true'
+        uses: actions/checkout@v4
+      - if: steps.when.outputs.go == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: steps.when.outputs.go == 'true'
+        run: npm install --no-save --no-package-lock web-push@3 tsx@4
+      - if: steps.when.outputs.go == 'true'
+        run: npx tsx scripts/push-reminder.ts

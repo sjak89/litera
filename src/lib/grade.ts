@@ -8,7 +8,7 @@
 //    add. Still an estimate, never an official Bagrut grade.
 import type { Concept, Work } from '../content/types'
 import { normalize, stems } from './hebrew'
-import { getProvider, type AIConfig } from './ai'
+import { blobToBase64, geminiGenerate, getProvider, type AIConfig } from './ai'
 
 export interface Criterion { name: string; score: number; max: number; note: string }
 export interface GradeResult {
@@ -21,6 +21,10 @@ export interface GradeResult {
   summary: string
   source: 'device' | 'ai'
   stats?: { words: number; seconds?: number; wpm?: number; fillers: number }
+  /** set when the AI listened to the recording itself */
+  heard?: boolean
+  transcript?: string
+  delivery?: string[]
 }
 
 export interface GradeInput {
@@ -31,6 +35,8 @@ export interface GradeInput {
   work?: Work
   concepts: Concept[]
   oral?: { seconds: number }
+  /** the recording itself, sent to Gemini so it can hear delivery, not only the transcript */
+  audio?: Blob
 }
 
 const STOP = new Set(['של', 'את', 'על', 'עם', 'הוא', 'היא', 'הם', 'זה', 'זו', 'גם', 'כי', 'אבל', 'או', 'לא', 'כל', 'מה', 'מי', 'איך', 'אם', 'יש', 'אין', 'אחד', 'אחת', 'רק', 'עוד', 'כמו', 'בין', 'אחרי', 'לפני', 'למשל', 'כלומר', 'שלו', 'שלה', 'אותו', 'אותה', 'היה', 'היתה', 'הייתה', 'להיות', 'בו', 'בה', 'לו', 'לה', 'כך', 'מול', 'אל'])
@@ -133,12 +139,29 @@ ${g.keyPoints.map((k, i) => `${i + 1}. ${k}`).join('\n')}
 ${g.modelAnswer ? `\nתשובה לדוגמה (להשוואה בלבד):\n${g.modelAnswer}\n` : ''}
 התשובה של התלמיד:
 """${g.answer}"""`
-  const raw = await provider.chat(GRADER_SYSTEM, [{ role: 'user', content: msg }])
+  let raw: string
+  const hear = cfg.provider === 'gemini' && g.oral && g.audio && g.audio.size > 0 && g.audio.size < 18e6
+  if (hear) {
+    const audioNote = `\n\nמצורפת ההקלטה עצמה. התמלול למעלה נעשה במכשיר ועלול להכיל טעויות: הקשב להקלטה וקבע לפיה מה התלמיד אמר.
+הוסף לשורש ה-JSON גם "transcript": תמלול מדויק של ההקלטה, ו-"delivery": ["2-4 הערות על אופן הדיבור: קצב, היסוסים, ביטחון, בהירות, הפסקות"].`
+    raw = await geminiGenerate(cfg, GRADER_SYSTEM, [{ role: 'user', parts: [
+      { text: msg + audioNote },
+      { inline_data: { mime_type: (g.audio!.type || 'audio/mp4').split(';')[0], data: await blobToBase64(g.audio!) } },
+    ] }], true)
+  } else if (cfg.provider === 'gemini') {
+    raw = await geminiGenerate(cfg, GRADER_SYSTEM, [{ role: 'user', parts: [{ text: msg }] }], true)
+  } else {
+    raw = await provider.chat(GRADER_SYSTEM, [{ role: 'user', content: msg }])
+  }
   const json = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1)
-  const p = JSON.parse(json) as Partial<GradeResult>
+  const p = JSON.parse(json) as Partial<GradeResult> & { transcript?: string; delivery?: string[] }
   const covered = g.keyPoints.map((_, i) => !!p.covered?.[i])
-  const words = g.answer.trim().split(/\s+/).filter(Boolean).length
+  const said = typeof p.transcript === 'string' && p.transcript.trim() ? p.transcript.trim() : g.answer
+  const words = said.trim().split(/\s+/).filter(Boolean).length
   return {
+    transcript: hear ? said : undefined,
+    delivery: hear ? (p.delivery ?? []).map(String) : undefined,
+    heard: !!hear,
     score: clamp(Number(p.score) || 0, 100),
     criteria: (p.criteria ?? []).map((c) => ({ name: String(c.name), score: Number(c.score) || 0, max: Number(c.max) || 20, note: String(c.note ?? '') })),
     covered,

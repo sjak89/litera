@@ -3,7 +3,8 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { useLocation } from 'react-router-dom'
 import { Bell, Bot, CalendarDays, Mic, Database, Download, HardDrive, Library, Settings as SettingsIcon, ShieldCheck, Upload } from 'lucide-react'
 import { db, getSetting, requestPersistentStorage, setSetting, uid } from '../db/db'
-import { DEFAULT_MODELS, getAIConfig, getProvider, saveAIConfig, type AIConfig, type ProviderId } from '../lib/ai'
+import { createPushBundle, pushSupport, repoSecretsUrl, testLocalNotification } from '../lib/push'
+import { DEFAULT_MODELS, getAIConfig, getProvider, pickGeminiModel, saveAIConfig, type AIConfig, type ProviderId } from '../lib/ai'
 import { exportBackup, importBackup } from '../lib/backup'
 import { getSTTConfig, saveSTTConfig, type STTConfig } from '../lib/stt'
 import { GENRE_LABEL, type Genre, type Work } from '../content/types'
@@ -97,27 +98,54 @@ const CLAUDE_MODELS = [
 function AISettings() {
   const [c, setC] = useState<AIConfig | null>(null)
   const [test, setTest] = useState('')
-  const [adv, setAdv] = useState(false)
-  useEffect(() => { void getAIConfig().then((x) => { setC(x); setAdv(x.provider === 'openai-compatible') }) }, [])
+  useEffect(() => { void getAIConfig().then(setC) }, [])
   if (!c) return null
   const set = (p: Partial<AIConfig>) => setC({ ...c, ...p })
-  const save = async () => { await saveAIConfig(c); setTest('נשמר.') }
+  const choose = (provider: ProviderId) => { setTest(''); set({ provider, apiKey: provider === c.provider ? c.apiKey : '', model: provider === c.provider ? c.model : DEFAULT_MODELS[provider] }) }
   const check = async () => {
-    await saveAIConfig(c)
-    const p = getProvider(c)
-    if (!p) return setTest('חסר מפתח.')
+    let cfg = c
     setTest('בודק…')
-    try { const r = await p.chat('ענה במשפט אחד קצר בעברית.', [{ role: 'user', content: 'תגיד שלום לתלמיד שמתכונן לבגרות בספרות.' }]); setTest('✓ מחובר! ' + r.slice(0, 80)) } catch (e) { setTest('החיבור נכשל: ' + (e instanceof Error ? e.message : e)) }
+    try {
+      if (cfg.provider === 'gemini') { cfg = { ...cfg, model: await pickGeminiModel(cfg.apiKey) }; setC(cfg) }
+      await saveAIConfig(cfg)
+      const p = getProvider(cfg)
+      if (!p) return setTest('חסר מפתח.')
+      const r = await p.chat('ענה במשפט אחד קצר בעברית.', [{ role: 'user', content: 'תגיד שלום לתלמיד שמתכונן לבגרות בספרות.' }])
+      setTest(`✓ מחובר${cfg.provider === 'gemini' ? ` (${cfg.model})` : ''}! ` + r.slice(0, 80))
+    } catch (e) { setTest('החיבור נכשל: ' + (e instanceof Error ? e.message : e)) }
   }
-  const claude = c.provider === 'anthropic'
+  const P = c.provider
+  const options: [ProviderId, string, string, string][] = [
+    ['gemini', 'Gemini של Google', 'חינם, בלי כרטיס אשראי. מקשיב להקלטה עצמה ובודק גם איך דיברת.', 'מומלץ'],
+    ['anthropic', 'Claude', 'הכי מדויק בעברית ובניתוח ספרותי. בתשלום לפי שימוש, חשבון API נפרד.', ''],
+    ['none', 'בלי AI', 'הכול עובד, עם ציון משוער במכשיר.', ''],
+  ]
   return (
-    <Card id="ai" icon={<Bot />} title="חיבור Claude (מורה AI)">
-      <p className="mb-3 text-sm text-muted">כל האפליקציה עובדת גם בלי AI. כשמחברים את Claude, המורה האישי עונה בשפה חופשית, ובתרגולים ובבעל פה מקבלים ציון מדויק ומשוב מפורט.</p>
-      {!claude && !adv && (
-        <button className="btn-primary mb-3" onClick={() => set({ provider: 'anthropic', model: c.model && c.model.startsWith('claude') ? c.model : DEFAULT_MODELS.anthropic })}><Bot size={16} /> אני רוצה לחבר את Claude</button>
+    <Card id="ai" icon={<Bot />} title="חיבור AI (מורה ובודק תשובות)">
+      <p className="mb-3 text-sm text-muted">כשמחברים AI, המורה האישי עונה בשפה חופשית, וכל תשובה בכתב או בעל פה נבדקת אוטומטית לפי מחוון ומקבלת ציון מדויק ומה להוסיף.</p>
+      <div className="grid gap-2 sm:grid-cols-3">
+        {options.map(([id, t, d, badge]) => (
+          <button key={id} onClick={() => choose(id)} className={`relative rounded-2xl border-2 p-3 text-right transition ${P === id ? 'border-brand-500 bg-brand-50' : 'border-slate-200 hover:border-slate-300'}`}>
+            {badge && <span className="chip absolute -top-2.5 left-3 bg-emerald-500 text-white">{badge}</span>}
+            <div className="font-bold">{t}</div><div className="text-xs text-muted">{d}</div>
+          </button>
+        ))}
+      </div>
+
+      {P === 'gemini' && (
+        <div className="mt-4 space-y-3">
+          <ol className="list-decimal space-y-1 rounded-2xl bg-emerald-50/70 p-4 pr-8 text-sm text-slate-700">
+            <li>היכנס ל-<a className="font-semibold text-emerald-700 underline" href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer">aistudio.google.com/apikey</a> עם חשבון Google פרטי (חשבון בית ספר לפעמים חסום).</li>
+            <li>לחץ Create API key. לא צריך להוסיף אמצעי תשלום, ואז זה נשאר חינם.</li>
+            <li>העתק את המפתח, הדבק כאן ולחץ "חיבור ובדיקה".</li>
+          </ol>
+          <label className="block"><span className="mb-1 block text-sm font-semibold">מפתח API של Gemini</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => set({ apiKey: e.target.value.trim() })} placeholder="AIza…" autoComplete="off" /></label>
+          <p className="text-xs text-muted">במסלול החינמי יש מכסה יומית של בקשות (מספיקה לתרגול של תלמיד), ו-Google רשאית להשתמש בתוכן הבקשות לשיפור המוצרים שלה. לכן לא כדאי להקליט פרטים אישיים. המפתח נשמר רק במכשיר הזה ולא נכנס לגיבוי.</p>
+        </div>
       )}
-      {claude && (
-        <div className="space-y-3">
+
+      {P === 'anthropic' && (
+        <div className="mt-4 space-y-3">
           <ol className="list-decimal space-y-1 rounded-2xl bg-brand-50/60 p-4 pr-8 text-sm text-slate-700">
             <li>היכנס ל-<a className="font-semibold text-brand-700 underline" href="https://console.anthropic.com/settings/keys" target="_blank" rel="noreferrer">console.anthropic.com</a> (חשבון נפרד מהמנוי ל-Claude, אפשר להתחבר עם אותו מייל).</li>
             <li>ב-Billing הוסף אמצעי תשלום וטען סכום קטן (למשל 5 דולר). אפשר להגדיר תקרת הוצאה.</li>
@@ -134,27 +162,22 @@ function AISettings() {
               ))}
             </div>
           </div>
-          <p className="text-xs text-muted">המפתח נשמר רק במכשיר הזה ולא נכנס לגיבוי. השאלה והקטעים הרלוונטיים מהחומרים שלך נשלחים ל-Anthropic. המחירים משוערים, לפי מחירון Anthropic.</p>
+          <p className="text-xs text-muted">Claude לא מקשיב להקלטה עצמה: הוא בודק את התמלול. המפתח נשמר רק במכשיר הזה. המחירים משוערים, לפי מחירון Anthropic.</p>
         </div>
       )}
-      {adv && c.provider !== 'anthropic' && (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label><span className="mb-1 block text-sm font-semibold">ספק</span>
-            <select className="input" value={c.provider} onChange={(e) => set({ provider: e.target.value as ProviderId })}>
-              <option value="none">ללא AI</option>
-              <option value="openai-compatible">ספק תואם OpenAI</option>
-            </select>
-          </label>
-          {c.provider !== 'none' && <label><span className="mb-1 block text-sm font-semibold">מודל</span><input className="input" dir="ltr" value={c.model} onChange={(e) => set({ model: e.target.value })} /></label>}
-          {c.provider !== 'none' && <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">מפתח API</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => set({ apiKey: e.target.value })} autoComplete="off" /></label>}
-          {c.provider === 'openai-compatible' && <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">כתובת השרת</span><input className="input" dir="ltr" value={c.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} /></label>}
+
+      {P === 'openai-compatible' && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <label><span className="mb-1 block text-sm font-semibold">מודל</span><input className="input" dir="ltr" value={c.model} onChange={(e) => set({ model: e.target.value })} /></label>
+          <label><span className="mb-1 block text-sm font-semibold">כתובת השרת</span><input className="input" dir="ltr" value={c.baseUrl} onChange={(e) => set({ baseUrl: e.target.value })} /></label>
+          <label className="sm:col-span-2"><span className="mb-1 block text-sm font-semibold">מפתח API</span><input className="input" dir="ltr" type="password" value={c.apiKey} onChange={(e) => set({ apiKey: e.target.value })} autoComplete="off" /></label>
         </div>
       )}
+
       <div className="mt-4 flex flex-wrap gap-2">
-        {(claude || adv) && <button className="btn-primary" onClick={save}>שמירה</button>}
-        {c.provider !== 'none' && <button className="btn-soft" onClick={check}>בדיקת חיבור</button>}
-        {claude && <button className="btn-ghost" onClick={() => { set({ provider: 'none' }); setTest('') }}>ניתוק</button>}
-        <button className="btn-ghost text-xs" onClick={() => { setAdv(!adv); if (!adv) set({ provider: 'openai-compatible' }); else set({ provider: 'none' }) }}>{adv ? 'חזרה ל-Claude' : 'ספק אחר (מתקדם)'}</button>
+        {P !== 'none' && <button className="btn-primary" onClick={check} disabled={!c.apiKey}>חיבור ובדיקה</button>}
+        {P === 'none' && <button className="btn-soft" onClick={async () => { await saveAIConfig(c); setTest('נשמר. האפליקציה עובדת בלי AI.') }}>שמירה</button>}
+        {P !== 'openai-compatible' && <button className="btn-ghost text-xs" onClick={() => choose('openai-compatible')}>ספק אחר (מתקדם)</button>}
       </div>
       {test && <p className={`mt-2 text-sm ${test.startsWith('✓') ? 'font-semibold text-emerald-700' : ''}`}>{test}</p>}
     </Card>
@@ -182,7 +205,7 @@ function STTSettings() {
       )}
       <button className="btn-primary mt-3" onClick={async () => { await saveSTTConfig(c); setMsg('נשמר.') }}>שמירה</button>
       {msg && <span className="mr-2 text-sm">{msg}</span>}
-      <p className="mt-2 text-xs text-muted">Claude לא מתמלל קול, ולכן התמלול נעשה במכשיר או בשירות נפרד. את הציון והמשוב נותן Claude (אם חיברת), לפי התמלול.</p>
+      <p className="mt-2 text-xs text-muted">אם חיברת את Gemini, הוא מקשיב להקלטה עצמה ומתקן את התמלול, כך שהזיהוי כאן משמש רק לתצוגה בזמן שאתה מדבר.</p>
     </Card>
   )
 }
@@ -203,14 +226,58 @@ function ReminderSettings() {
   const g = () => { const s = start(), e = new Date(s.getTime() + 20 * 60000); void setSetting('reminderTime', time); return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent('📚 LITERA – 20 דקות תרגול לבגרות')}&details=${encodeURIComponent(appUrl)}&dates=${fmt(s)}/${fmt(e)}&recur=${encodeURIComponent('RRULE:FREQ=DAILY')}` }
   return (
     <Card id="reminder" icon={<Bell />} title="תזכורת יומית לתרגל">
-      <p className="mb-3 text-sm text-muted">התזכורת נכנסת ליומן של הטלפון ומקפיצה התראה כל יום בשעה שבחרת. היא עובדת גם כשהאפליקציה סגורה.</p>
-      <div className="flex flex-wrap items-end gap-2">
-        <label><span className="mb-1 block text-sm font-semibold">שעה</span><input type="time" className="input !w-36" value={time} onChange={(e) => setTime(e.target.value)} /></label>
-        <button className="btn-primary" onClick={ics}><Bell size={16} /> הוסף ליומן של האייפון</button>
-        <a className="btn-soft" href={g()} target="_blank" rel="noreferrer">או ליומן Google</a>
-      </div>
-      <p className="mt-2 text-xs text-muted">למה דרך היומן? התראות "אמיתיות" מאפליקציית רשת באייפון דורשות שרת ששולח אותן, ו-LITERA בנויה בלי שרת כדי שתישאר שלך ובחינם.</p>
+      <div className="mb-4"><label><span className="mb-1 block text-sm font-semibold">באיזו שעה?</span><input type="time" className="input !w-36" value={time} onChange={(e) => setTime(e.target.value)} /></label></div>
+      <PushSetup time={time} />
+      <details className="mt-4 rounded-2xl bg-slate-50 p-4">
+        <summary className="cursor-pointer text-sm font-bold">דרך פשוטה יותר: תזכורת ביומן</summary>
+        <p className="my-2 text-sm text-muted">אירוע יומי ביומן שמקפיץ התראה. לא דורש הגדרה ב-GitHub.</p>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-soft" onClick={ics}><Bell size={16} /> הוסף ליומן של האייפון</button>
+          <a className="btn-ghost" href={g()} target="_blank" rel="noreferrer">או ליומן Google</a>
+        </div>
+      </details>
     </Card>
+  )
+}
+
+function PushSetup({ time }: { time: string }) {
+  const [value, setValue] = useState('')
+  const [err, setErr] = useState('')
+  const [copied, setCopied] = useState(false)
+  const support = pushSupport()
+  const secrets = repoSecretsUrl()
+  const actions = secrets?.replace('/settings/secrets/actions/new', '/actions/workflows/remind.yml')
+  if (support === 'not-installed') return <p className="rounded-2xl bg-amber-50 p-3 text-sm text-amber-900">התראות באייפון עובדות רק כשפותחים את LITERA מהאייקון במסך הבית (iOS 16.4 ומעלה). פתח את האפליקציה משם וחזור לכאן.</p>
+  if (support === 'unsupported') return <p className="rounded-2xl bg-slate-50 p-3 text-sm text-slate-600">הדפדפן הזה לא תומך בהתראות. אפשר להשתמש בתזכורת ביומן למטה.</p>
+  const on = async () => {
+    setErr('')
+    try { setValue(await createPushBundle(time)); void setSetting('reminderTime', time) } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+  }
+  return (
+    <div className="space-y-3">
+      <p className="text-sm text-muted">התראה אמיתית לטלפון כל יום, עם "האתגר של היום". השליחה נעשית בחינם דרך GitHub, שכבר מאחסן את האפליקציה. הגדרה חד-פעמית של שתי דקות.</p>
+      {!value ? (
+        <button className="btn-primary" onClick={on}><Bell size={16} /> שלב 1: הפעל התראות</button>
+      ) : (
+        <ol className="list-decimal space-y-3 rounded-2xl bg-brand-50/60 p-4 pr-8 text-sm">
+          <li>
+            <b>העתק את הקוד הזה</b> (הוא נוצר במכשיר שלך ומשמש רק לשליחת ההתראות אליו):
+            <textarea readOnly dir="ltr" className="input mt-1 h-20 font-mono text-[10px]" value={value} onFocus={(e) => e.target.select()} />
+            <button className="btn-soft mt-1 !py-1.5" onClick={async () => { await navigator.clipboard.writeText(value); setCopied(true) }}>{copied ? '✓ הועתק' : 'העתק'}</button>
+          </li>
+          <li>
+            {secrets ? <a className="font-semibold text-brand-700 underline" href={secrets} target="_blank" rel="noreferrer">פתח את GitHub</a> : 'פתח ב-GitHub את המאגר של האפליקציה ← Settings ← Secrets and variables ← Actions ← New repository secret'}.
+            {' '}ב-Name כתוב <code dir="ltr" className="rounded bg-white px-1">LITERA_PUSH</code>, ב-Secret הדבק את הקוד, ולחץ Add secret. (אם כבר קיים, לחץ עליו ← Update.)
+          </li>
+          <li>
+            לבדיקה: {actions ? <a className="font-semibold text-brand-700 underline" href={actions} target="_blank" rel="noreferrer">Daily reminder</a> : 'Actions ← Daily reminder'} ← Run workflow. תוך דקה אמורה להגיע התראה.
+          </li>
+        </ol>
+      )}
+      {value && <button className="btn-ghost text-xs" onClick={() => void testLocalNotification()}>הצג התראה לדוגמה עכשיו</button>}
+      {err && <p className="text-sm text-rose-700">{err}</p>}
+      <p className="text-xs text-muted">שינוי שעה: בחר שעה חדשה, הפעל שוב ועדכן את הקוד ב-GitHub. ההתראה מגיעה בטווח של עד חצי שעה מהשעה שבחרת. אם לא נוגעים במאגר 60 יום, GitHub משהה את התזכורות ושולח מייל עם כפתור להפעלה מחדש.</p>
+    </div>
   )
 }
 

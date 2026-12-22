@@ -1,7 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'motion/react'
-import { Bot, CheckCircle2, Circle, Loader2, Sparkles, TrendingUp } from 'lucide-react'
+import { Bot, CheckCircle2, Circle, Ear, Loader2, Mic, Sparkles, TrendingUp } from 'lucide-react'
 import confetti from 'canvas-confetti'
 import { gradeLabel, gradeWithAI, type GradeInput, type GradeResult } from '../lib/grade'
 import { aiEnabled, getAIConfig, type AIConfig } from '../lib/ai'
@@ -32,6 +32,13 @@ export function GradeReport({ result, input, keyPoints, modelAnswer, onAI }: { r
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
   useEffect(() => { void getAIConfig().then(setCfg) }, [])
+  const name = cfg?.provider === 'gemini' ? 'Gemini' : cfg?.provider === 'anthropic' ? 'Claude' : 'AI'
+  // When an AI is connected, the precise check starts by itself; the quick on-device estimate shows meanwhile.
+  const started = useRef<GradeResult | null>(null)
+  useEffect(() => {
+    if (cfg && aiEnabled(cfg) && result.source === 'device' && started.current !== result) { started.current = result; void ai() }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cfg, result])
   useEffect(() => { if (result.score >= 85) void confetti({ particleCount: 120, spread: 80, origin: { y: 0.7 } }) }, [result.score])
   const ai = async () => {
     if (!cfg) return
@@ -45,11 +52,12 @@ export function GradeReport({ result, input, keyPoints, modelAnswer, onAI }: { r
         <div className="flex-1 text-center sm:text-right">
           <div className="mb-1 flex flex-wrap items-center justify-center gap-2 sm:justify-start">
             {result.source === 'ai' ? <OriginChip origin="ai" /> : <span className="chip bg-slate-200 text-slate-700">בדיקה מהירה במכשיר</span>}
+            {result.heard && <span className="chip bg-violet-100 text-violet-800"><Ear size={13} /> הקשיב להקלטה</span>}
             {result.stats?.wpm ? <span className="chip bg-white">{result.stats.wpm} מילים/דקה</span> : null}
             {result.stats ? <span className="chip bg-white">{result.stats.words} מילים</span> : null}
           </div>
           <p className="text-lg font-bold">{result.summary}</p>
-          <p className="mt-1 text-xs text-muted">{result.source === 'ai' ? 'ציון משוער של AI לפי מחוון. לא ציון בגרות רשמי.' : 'הערכה אוטומטית לפי מילות מפתח. לציון מדויק יותר, בקש בדיקה מ-Claude.'}</p>
+          <p className="mt-1 text-xs text-muted">{result.source === 'ai' ? 'ציון משוער של AI לפי מחוון. לא ציון בגרות רשמי.' : (busy ? `${name} בודק עכשיו את התשובה…` : 'הערכה אוטומטית לפי מילות מפתח. לציון מדויק יותר, חבר AI בהגדרות.')}</p>
         </div>
       </div>
 
@@ -74,6 +82,13 @@ export function GradeReport({ result, input, keyPoints, modelAnswer, onAI }: { r
         </ul>
       </div>
 
+      {result.delivery && result.delivery.length > 0 && (
+        <div className="rounded-2xl bg-violet-50 p-4"><h4 className="mb-1 flex items-center gap-1.5 font-bold text-violet-900"><Mic size={16} /> איך דיברת</h4><ul className="list-disc space-y-1 pr-5 text-sm text-violet-950">{result.delivery.map((s, i) => <li key={i}>{s}</li>)}</ul></div>
+      )}
+      {result.transcript && (
+        <details className="rounded-2xl bg-white p-4 ring-1 ring-slate-200"><summary className="cursor-pointer text-sm font-bold">מה {name} שמע שאמרת</summary><p className="mt-2 text-sm leading-7 text-slate-700">{result.transcript}</p></details>
+      )}
+
       {(result.strengths.length > 0 || result.improve.length > 0) && (
         <div className="grid gap-3 md:grid-cols-2">
           {result.strengths.length > 0 && <div className="rounded-2xl bg-emerald-50 p-4"><h4 className="mb-1 flex items-center gap-1.5 font-bold text-emerald-900"><Sparkles size={16} /> מה היה טוב</h4><ul className="list-disc space-y-1 pr-5 text-sm text-emerald-950">{result.strengths.map((s, i) => <li key={i}>{s}</li>)}</ul></div>}
@@ -83,8 +98,8 @@ export function GradeReport({ result, input, keyPoints, modelAnswer, onAI }: { r
 
       {result.source === 'device' && (
         cfg && aiEnabled(cfg)
-          ? <button className="btn-primary w-full" onClick={ai} disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : <Bot size={16} />} {busy ? 'Claude בודק…' : 'בדיקה מדויקת עם Claude'}</button>
-          : <p className="rounded-2xl bg-slate-50 p-3 text-center text-sm text-slate-600"><Bot size={15} className="inline" /> לציון מדויק ומשוב מפורט, <Link to="/settings#ai" className="font-semibold text-brand-600">חבר את Claude</Link>.</p>
+          ? <button className="btn-primary w-full" onClick={ai} disabled={busy}>{busy ? <Loader2 size={16} className="animate-spin" /> : <Bot size={16} />} {busy ? `${name} ${input.audio ? 'מקשיב ובודק' : 'בודק'}…` : `בדיקה מדויקת עם ${name}`}</button>
+          : <p className="rounded-2xl bg-slate-50 p-3 text-center text-sm text-slate-600"><Bot size={15} className="inline" /> לציון מדויק ומשוב מפורט, <Link to="/settings#ai" className="font-semibold text-brand-600">חבר AI בחינם (Gemini)</Link>.</p>
       )}
       {err && <p className="text-sm text-rose-700">{err}</p>}
 

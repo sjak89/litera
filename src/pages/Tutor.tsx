@@ -57,7 +57,7 @@ export default function Tutor() {
       {!provider && (
         <Link to="/settings#ai" className="shine mb-4 flex items-center gap-4 rounded-3xl bg-gradient-to-l from-orange-400 to-rose-500 p-5 text-white shadow-md">
           <div className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white/20"><Bot size={30} /></div>
-          <div className="flex-1"><div className="text-lg font-extrabold">חבר את Claude למורה</div><div className="text-sm text-white/90">כרגע המורה רק מחפש בחומרים שלך. עם Claude הוא יסביר, ישאל אותך שאלות ויבדוק תשובות. לוקח 3 דקות.</div></div>
+          <div className="flex-1"><div className="text-lg font-extrabold">חבר AI למורה, בחינם</div><div className="text-sm text-white/90">כרגע המורה רק מחפש בחומרים שלך. עם Gemini (חינם) או Claude הוא יסביר, ישאל אותך שאלות ויבדוק תשובות. לוקח 3 דקות.</div></div>
         </Link>
       )}
       <div className="card flex min-h-[55vh] flex-col p-4">

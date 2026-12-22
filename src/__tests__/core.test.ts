@@ -95,3 +95,26 @@ describe('gradeOnDevice', () => {
     expect(r.score).toBeLessThanOrEqual(100)
   })
 })
+
+import { vi } from 'vitest'
+import { gradeWithAI } from '../lib/grade'
+describe('gradeWithAI with Gemini', () => {
+  it('sends the recording and reads transcript + delivery', async () => {
+    const calls: { url: string; body: { contents: { parts: { text?: string; inline_data?: { mime_type: string } }[] }[] } }[] = []
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit) => {
+      calls.push({ url, body: JSON.parse(init.body as string) })
+      const out = { score: 78, criteria: [{ name: 'תוכן', score: 30, max: 40, note: 'טוב' }], covered: [true, false], strengths: ['ברור'], improve: ['הוסף את שבירת הקונכייה'], summary: 'טוב', transcript: 'הקונכייה מסמלת סדר', delivery: ['קצב טוב'] }
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: JSON.stringify(out) }] } }] }), { status: 200 })
+    }))
+    const r = await gradeWithAI({ provider: 'gemini', apiKey: 'k', model: 'gemini-x-flash', baseUrl: '' }, {
+      prompt: 'מה מסמלת הקונכייה?', keyPoints: ['סדר', 'קריסה'], concepts: [], answer: 'תמלול שגוי', oral: { seconds: 30 }, audio: new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/mp4' }),
+    })
+    vi.unstubAllGlobals()
+    expect(calls[0].url).toContain('gemini-x-flash:generateContent')
+    expect(calls[0].body.contents[0].parts[1].inline_data?.mime_type).toBe('audio/mp4')
+    expect(r.score).toBe(78)
+    expect(r.heard).toBe(true)
+    expect(r.transcript).toBe('הקונכייה מסמלת סדר')
+    expect(r.missing).toEqual(['קריסה'])
+  })
+})
